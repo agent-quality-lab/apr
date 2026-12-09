@@ -319,10 +319,10 @@
     form.append(runtime.wrap);
     const installNote = node('div', 'notice');
     add(installNote, node('p', '', 'Saving these preferences labels this recording workspace. It does not install or connect an MCP server or set up an execution harness.'));
-    const command = node('code', 'setup-command', 'codex mcp add agent-performance-review -- python3 <checkout>/mcp_server.py');
-    add(installNote, node('p', 'small', 'To connect manually, follow the operator guide and replace <checkout> with your local repository path.'));
-    const guide = node('a', 'text-button', 'Open the operator guide'); guide.href = 'https://agentperformance.review/docs/#installation'; guide.target = '_blank'; guide.rel = 'noopener noreferrer'; installNote.append(guide);
-    installNote.append(document.createTextNode(' '), command); form.append(installNote);
+    const guide = node('a', 'text-button', 'Install APR in Codex or Claude Code');
+    guide.href = 'https://github.com/agent-quality-lab/apr#agent-performance-review';
+    guide.target = '_blank'; guide.rel = 'noopener noreferrer'; installNote.append(guide);
+    form.append(installNote);
     const capabilityBlock = node('div', 'content-block'); add(capabilityBlock, node('h3', '', 'Service capabilities · read only'));
     const capabilityList = node('dl', 'capability-list');
     const known = setup.capabilities && typeof setup.capabilities === 'object' ? Object.entries(setup.capabilities) : [];

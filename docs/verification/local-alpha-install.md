@@ -1,7 +1,7 @@
 # Local alpha install verification (Codex on macOS)
 
 Date: 2026-10-21. Base commit `a9902a3`, branch `codex/local-alpha-package`.
-Canonical guide: [Codex on macOS quickstart](../operators/local-mcp.md#codex-on-macos-quickstart).
+Current setup uses the [one-prompt install](../../README.md).
 
 ## Environment
 
