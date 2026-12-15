@@ -3,16 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Review this run</title>
+  <title>Rate this task</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <main class="popup" aria-labelledby="popup-title">
     <header class="popup-header">
       <div>
-        <p class="eyebrow">Agent performance review</p>
-        <h1 id="popup-title">Review this run</h1>
-        <p class="subtitle">Assess the result against the task, with time and resources in view.</p>
+        <h1 id="popup-title">Rate this task</h1>
+        <p class="subtitle">Compare the result with what you asked the agent to deliver.</p>
       </div>
       <span id="sample-badge" class="sample-badge" hidden>Sample data</span>
     </header>
@@ -58,12 +57,12 @@
     </section>
 
     <section id="saved-block" class="saved-block" hidden aria-label="Saved rating">
-      <h2>Already saved</h2>
+      <h2>Review saved</h2>
       <p id="saved-detail"></p>
     </section>
 
     <section class="binary-block" aria-labelledby="binary-question">
-      <h2 id="binary-question">Did the agent finish the job and deliver the outcome you needed?</h2>
+      <h2 id="binary-question">Did the task reach its goal?</h2>
       <div class="binary-row" role="group" aria-label="Did the agent finish the job?">
         <button type="button" id="btn-yes" class="binary-btn" aria-pressed="false">Yes</button>
         <button type="button" id="btn-no" class="binary-btn" aria-pressed="false">No</button>
@@ -71,60 +70,61 @@
     </section>
 
     <section id="reasons-block" class="reasons-block" hidden aria-labelledby="reasons-title">
-      <h2 id="reasons-title">What went wrong? <span class="hint-inline">Tap any that apply</span></h2>
+      <h2 id="reasons-title">What got in the way? <span class="hint-inline">Choose any that apply.</span></h2>
       <div class="chips" role="group" aria-label="Reasons the run did not finish">
-        <button type="button" class="chip" aria-pressed="false" data-reason="incomplete">Incomplete</button>
+        <button type="button" class="chip" aria-pressed="false" data-reason="incomplete">Incomplete result</button>
         <button type="button" class="chip" aria-pressed="false" data-reason="missed_brief">Missed the brief</button>
-        <button type="button" class="chip" aria-pressed="false" data-reason="incorrect">Incorrect</button>
-        <button type="button" class="chip" aria-pressed="false" data-reason="missing_tool">Lacked a needed tool</button>
+        <button type="button" class="chip" aria-pressed="false" data-reason="incorrect">Incorrect result</button>
+        <button type="button" class="chip" aria-pressed="false" data-reason="missing_tool">Missing tool or capability</button>
       </div>
     </section>
 
-    <section id="ratings-block" class="ratings-block" hidden aria-label="Star ratings">
+    <section id="ratings-block" class="ratings-block" hidden aria-labelledby="rating-heading">
+      <h2 id="rating-heading">Rate the result</h2>
+      <p id="ratings-hint" class="hint" role="status">Loading run summary…</p>
       <div class="rating-row" data-rating="overall">
-        <p id="label-overall">Run overall</p>
-        <div class="stars" role="radiogroup" aria-labelledby="label-overall">
-          <button type="button" aria-label="Rate run overall 1 out of 5 stars" aria-pressed="false" data-value="1">★</button>
-          <button type="button" aria-label="Rate run overall 2 out of 5 stars" aria-pressed="false" data-value="2">★</button>
-          <button type="button" aria-label="Rate run overall 3 out of 5 stars" aria-pressed="false" data-value="3">★</button>
-          <button type="button" aria-label="Rate run overall 4 out of 5 stars" aria-pressed="false" data-value="4">★</button>
-          <button type="button" aria-label="Rate run overall 5 out of 5 stars" aria-pressed="false" data-value="5">★</button>
+        <p id="label-overall">Overall</p>
+        <div class="stars" role="group" aria-labelledby="label-overall">
+          <button type="button" aria-label="Rate overall 1 out of 5 stars" aria-pressed="false" data-value="1">☆</button>
+          <button type="button" aria-label="Rate overall 2 out of 5 stars" aria-pressed="false" data-value="2">☆</button>
+          <button type="button" aria-label="Rate overall 3 out of 5 stars" aria-pressed="false" data-value="3">☆</button>
+          <button type="button" aria-label="Rate overall 4 out of 5 stars" aria-pressed="false" data-value="4">☆</button>
+          <button type="button" aria-label="Rate overall 5 out of 5 stars" aria-pressed="false" data-value="5">☆</button>
         </div>
       </div>
 
       <div class="rating-row" data-rating="quality">
         <p id="label-quality">Quality</p>
-        <div class="stars" role="radiogroup" aria-labelledby="label-quality">
-          <button type="button" aria-label="Rate quality 1 out of 5 stars" aria-pressed="false" data-value="1">★</button>
-          <button type="button" aria-label="Rate quality 2 out of 5 stars" aria-pressed="false" data-value="2">★</button>
-          <button type="button" aria-label="Rate quality 3 out of 5 stars" aria-pressed="false" data-value="3">★</button>
-          <button type="button" aria-label="Rate quality 4 out of 5 stars" aria-pressed="false" data-value="4">★</button>
-          <button type="button" aria-label="Rate quality 5 out of 5 stars" aria-pressed="false" data-value="5">★</button>
+        <div class="stars" role="group" aria-labelledby="label-quality">
+          <button type="button" aria-label="Rate quality 1 out of 5 stars" aria-pressed="false" data-value="1">☆</button>
+          <button type="button" aria-label="Rate quality 2 out of 5 stars" aria-pressed="false" data-value="2">☆</button>
+          <button type="button" aria-label="Rate quality 3 out of 5 stars" aria-pressed="false" data-value="3">☆</button>
+          <button type="button" aria-label="Rate quality 4 out of 5 stars" aria-pressed="false" data-value="4">☆</button>
+          <button type="button" aria-label="Rate quality 5 out of 5 stars" aria-pressed="false" data-value="5">☆</button>
         </div>
       </div>
 
       <div class="rating-row" data-rating="speed">
         <p id="label-speed">Speed</p>
-        <div class="stars" role="radiogroup" aria-labelledby="label-speed">
-          <button type="button" aria-label="Rate speed 1 out of 5 stars" aria-pressed="false" data-value="1">★</button>
-          <button type="button" aria-label="Rate speed 2 out of 5 stars" aria-pressed="false" data-value="2">★</button>
-          <button type="button" aria-label="Rate speed 3 out of 5 stars" aria-pressed="false" data-value="3">★</button>
-          <button type="button" aria-label="Rate speed 4 out of 5 stars" aria-pressed="false" data-value="4">★</button>
-          <button type="button" aria-label="Rate speed 5 out of 5 stars" aria-pressed="false" data-value="5">★</button>
+        <div class="stars" role="group" aria-labelledby="label-speed">
+          <button type="button" aria-label="Rate speed 1 out of 5 stars" aria-pressed="false" data-value="1">☆</button>
+          <button type="button" aria-label="Rate speed 2 out of 5 stars" aria-pressed="false" data-value="2">☆</button>
+          <button type="button" aria-label="Rate speed 3 out of 5 stars" aria-pressed="false" data-value="3">☆</button>
+          <button type="button" aria-label="Rate speed 4 out of 5 stars" aria-pressed="false" data-value="4">☆</button>
+          <button type="button" aria-label="Rate speed 5 out of 5 stars" aria-pressed="false" data-value="5">☆</button>
         </div>
       </div>
 
       <div class="rating-row" data-rating="resource_efficiency">
         <p id="label-efficiency">Resource efficiency</p>
-        <div class="stars" role="radiogroup" aria-labelledby="label-efficiency">
-          <button type="button" aria-label="Rate resource efficiency 1 out of 5 stars" aria-pressed="false" data-value="1">★</button>
-          <button type="button" aria-label="Rate resource efficiency 2 out of 5 stars" aria-pressed="false" data-value="2">★</button>
-          <button type="button" aria-label="Rate resource efficiency 3 out of 5 stars" aria-pressed="false" data-value="3">★</button>
-          <button type="button" aria-label="Rate resource efficiency 4 out of 5 stars" aria-pressed="false" data-value="4">★</button>
-          <button type="button" aria-label="Rate resource efficiency 5 out of 5 stars" aria-pressed="false" data-value="5">★</button>
+        <div class="stars" role="group" aria-labelledby="label-efficiency">
+          <button type="button" aria-label="Rate resource efficiency 1 out of 5 stars" aria-pressed="false" data-value="1">☆</button>
+          <button type="button" aria-label="Rate resource efficiency 2 out of 5 stars" aria-pressed="false" data-value="2">☆</button>
+          <button type="button" aria-label="Rate resource efficiency 3 out of 5 stars" aria-pressed="false" data-value="3">☆</button>
+          <button type="button" aria-label="Rate resource efficiency 4 out of 5 stars" aria-pressed="false" data-value="4">☆</button>
+          <button type="button" aria-label="Rate resource efficiency 5 out of 5 stars" aria-pressed="false" data-value="5">☆</button>
         </div>
       </div>
-      <p id="ratings-hint" class="hint" role="status">Loading run summary…</p>
     </section>
 
     <div class="actions">

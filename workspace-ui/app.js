@@ -217,12 +217,16 @@
     const outcome = node('div', 'performance-outcome');
     add(outcome, node('strong', '', 'Human outcome'));
     add(outcome, node('span', '', review?.completion === 'yes' ? 'Completed' : review?.completion === 'no' ? 'Not completed' : 'Not reviewed'));
-    outcome.append(sourceBadge(review ? 'user-stated' : undefined)); body.append(outcome);
-    const ratings = node('div', 'saved-ratings');
-    [['overall', 'Overall'], ['quality', 'Quality'], ['speed', 'Speed'], ['resource_efficiency', 'Resource efficiency']].forEach(([key, label]) => {
-      const value = review?.ratings?.[key]; const item = node('div', 'saved-rating'); add(item, node('span', '', label));
-      add(item, node('strong', '', Number.isInteger(value) && value >= 1 && value <= 5 ? `${value} / 5` : 'Not rated')); ratings.append(item);
-    }); body.append(ratings);
+    if (review) outcome.append(sourceBadge('user-stated'));
+    body.append(outcome);
+    if (review) {
+      const ratings = node('div', 'saved-ratings');
+      [['overall', 'Overall'], ['quality', 'Quality'], ['speed', 'Speed'], ['resource_efficiency', 'Resource efficiency']].forEach(([key, label]) => {
+        const value = review.ratings?.[key]; const item = node('div', 'saved-rating'); add(item, node('span', '', label));
+        add(item, node('strong', '', Number.isInteger(value) && value >= 1 && value <= 5 ? `${value} / 5` : 'Not rated')); ratings.append(item);
+      });
+      body.append(ratings);
+    }
     const resourceHeading = node('h3', 'performance-subhead', 'Recorded resources'); body.append(resourceHeading, renderResourceSection(task));
     return section('Performance record', body);
   }
@@ -361,18 +365,19 @@
   }
   function renderTask(task) {
     app.replaceChildren();
+    const record = add(app, node('div', 'task-record'));
     const top = node('div', 'task-title-row'); const title = node('div');
-    add(title, node('p', 'eyebrow', `${safeText(task.category || 'Task')} · ${safeText(task.runtime || 'Runtime not recorded')}`));
-    add(title, node('h1', 'detail-title', safeText(task.title || 'Untitled task')));
-    add(title, node('p', 'lede', `Recorded ${formatDate(task.created_at)}${task.model ? ` · ${safeText(task.model)}` : ''}`));
-    top.append(title, statusPill(task.status)); app.append(top);
+    add(title, node('h1', 'detail-title', safeText(task.title || 'Untitled task'))).tabIndex = -1;
+    const meta = [`Recorded ${formatDate(task.created_at)}`, task.category, task.runtime || 'Runtime not recorded', task.model];
+    add(title, node('p', 'lede', meta.filter(Boolean).map(safeText).join(' · ')));
+    top.append(title, statusPill(task.status)); record.append(top);
     if (task.status === 'interrupted') {
       const n = node('div', 'notice'); add(n, node('strong', '', 'This task was interrupted.'));
-      add(n, node('span', '', ' Review what was captured so far. A missing result is recorded as missing, not treated as a failure.')); app.append(n);
+      add(n, node('span', '', ' Review what was captured so far. A missing result is recorded as missing, not treated as a failure.')); record.append(n);
     }
-    app.append(renderBeforeAfter(task));
+    record.append(renderBeforeAfter(task));
     const columns = node('div', 'split'); const main = node('div'); const side = node('aside');
-    main.append(renderTaskBrief(task), renderPerformance(task));
+    main.append(renderPerformance(task));
     const details = node('section', 'panel'); add(details, node('h2', '', 'What shaped this run'));
     const groups = [
       ['Setup', ['mode', 'name', 'version', 'roles', 'loops', 'rules', 'tools', 'context_categories', 'definitions']],
@@ -399,17 +404,22 @@
       renderEvidence(body, afterReview, 'post-review');
       main.append(section('After this review', body));
     }
-    side.append(section('Review status', (() => { const body = node('div'); add(body, node('p', '', `Updated ${formatDate(task.updated_at)}`));
-      if (task.review) add(body, node('p', 'small muted', `Saved ${formatDate(task.review.recorded_at)} · Completion ${task.review.completion === 'yes' ? 'yes' : task.review.completion === 'no' ? 'no' : 'not recorded'}`));
-      else add(body, node('p', 'small muted', 'Your review has not been saved yet.')); return body; })()));
-    side.append(inspectorLink(task));
-    if (task.status === 'reviewed' && task.review) side.append(button('Prepare a share snapshot', () => {
+    const reviewStatus = node('div', 'task-review-status');
+    if (task.review) add(reviewStatus, node('p', 'muted', `Saved ${formatDate(task.review.recorded_at)}`));
+    else add(reviewStatus, node('p', 'muted', `Updated ${formatDate(task.updated_at)}`));
+    const actions = node('div', 'review-actions');
+    if (task.status === 'reviewed' && task.review) actions.append(button('Prepare a share snapshot', () => {
       state.share = null; state.selected = new Set(); state.redactions = {};
       location.hash = `share=${encodeURIComponent(String(task.task_id))}`;
     }, 'button'));
-    else if (task.status === 'interrupted' || task.status === 'awaiting_review') side.append(button(task.status === 'interrupted' ? 'Review interrupted task' : 'Review this task', () => { location.hash = `review=${encodeURIComponent(String(task.task_id))}`; }, 'button'));
-    else add(side, node('p', 'notice', task.status === 'in_progress' ? 'A review becomes available when this task is finished or interrupted.' : 'A review is unavailable for this task status.'));
-    columns.append(main, side); app.append(columns); setFocus('h1');
+    else if (task.status === 'interrupted' || task.status === 'awaiting_review') {
+      actions.append(linkButton(task.status === 'interrupted' ? 'Review interrupted task' : 'Review this task', `#review=${encodeURIComponent(task.task_id)}`));
+    } else {
+      add(reviewStatus, node('p', '', task.status === 'in_progress' ? 'A review becomes available when this task is finished or interrupted.' : 'A review is unavailable for this task status.'));
+    }
+    actions.append(inspectorLink(task)); reviewStatus.append(actions);
+    side.append(section('Review status', reviewStatus));
+    columns.append(side, main); record.append(columns); setFocus('h1');
   }
   function renderEvidence(parent, entries, kind) {
     if (!entries.length) { parent.append(node('p', 'muted small', `No ${kind} details were recorded.`)); return; }
@@ -562,18 +572,22 @@
     const row = node('div', 'rating-control'); const name = node('div'); add(name, node('strong', '', label)); if (hint) add(name, node('small', '', hint));
     const stars = node('div', 'stars'); stars.setAttribute('role', 'radiogroup'); stars.setAttribute('aria-label', `${label}${required ? ', required' : ', optional'}`);
     const initialValue = Number.isInteger(Number(initial)) && Number(initial) >= 1 && Number(initial) <= 5 ? Number(initial) : 0;
+    const clear = required ? null : button('Clear', () => update(0, true), 'button tertiary clear-rating');
     const update = (score, moveFocus = false, notify = true) => {
       if (score) stars.dataset.value = String(score); else delete stars.dataset.value;
       stars.querySelectorAll('button[role=radio]').forEach(item => {
         const value = Number(item.dataset.rating); const checked = value === score;
         item.setAttribute('aria-checked', String(checked)); item.tabIndex = checked || (!score && value === 1) ? 0 : -1;
-        item.classList.toggle('filled', Boolean(score) && value <= score);
-        if (moveFocus && checked) item.focus();
+        const filled = value <= score;
+        item.classList.toggle('filled', filled);
+        item.textContent = filled ? '★' : '☆';
+        if (moveFocus && item.tabIndex === 0) item.focus();
       });
-      if (score && notify) announce(`${label}: ${score} of 5`);
+      if (clear) clear.disabled = !score;
+      if (notify) announce(score ? `${label}: ${score} of 5` : `${label} rating cleared.`);
     };
     for (let score = 1; score <= 5; score++) {
-      const star = node('button', 'star-btn', '★'); star.type = 'button'; star.setAttribute('role', 'radio'); star.setAttribute('aria-label', `${score} of 5`); star.setAttribute('aria-checked', 'false'); star.dataset.rating = String(score); star.tabIndex = initialValue === score || (!initialValue && score === 1) ? 0 : -1;
+      const star = node('button', 'star-btn'); star.type = 'button'; star.setAttribute('role', 'radio'); star.setAttribute('aria-label', `${score} of 5`); star.dataset.rating = String(score);
       star.addEventListener('click', () => update(score));
       star.addEventListener('keydown', event => {
         let next = null;
@@ -584,8 +598,11 @@
       }); stars.append(star);
     }
     stars.dataset.key = key; stars.dataset.required = String(required); row.append(name, stars);
-    if (!required) row.append(button(`Clear ${label.toLowerCase()}`, () => update(0), 'button tertiary clear-rating'));
-    if (initialValue) update(initialValue, false, false);
+    if (clear) {
+      clear.setAttribute('aria-label', `Clear ${label.toLowerCase()}`);
+      row.append(clear);
+    }
+    update(initialValue, false, false);
     return row;
   }
   async function loadReview(id) {
@@ -601,22 +618,29 @@
     if (task?.status === 'awaiting_review' || task?.status === 'interrupted') { renderReview(task); return; }
     renderReviewStatus(task);
   }
+  function reviewHeading(task, description) {
+    const heading = node('header', 'review-heading');
+    const title = add(heading, node('div', 'review-title'));
+    add(title, node('h1', '', safeText(task?.title || 'Task review'))).tabIndex = -1;
+    add(title, node('p', 'lede', description));
+    heading.append(statusPill(task?.status));
+    return heading;
+  }
   function renderReviewStatus(task) {
     app.replaceChildren(); navState('work');
-    const hero = node('div', 'hero'); const copy = node('div'); add(copy, node('p', 'eyebrow', 'Task review'));
-    add(copy, node('h1', '', safeText(task?.title || 'Task review')));
+    const screen = add(app, node('div', 'review-screen'));
     const text = task?.status === 'reviewed'
       ? 'A human review is already saved for this task. Saved reviews are read-only.'
       : task?.status === 'in_progress'
         ? 'This task is still in progress. A review becomes available after the runtime records a result or interruption.'
         : 'This task is not ready for review yet.';
-    add(copy, node('p', 'lede', text)); hero.append(copy); app.append(hero);
-    if (task && typeof task === 'object') app.append(renderPerformance(task));
+    screen.append(reviewHeading(task, text));
+    if (task && typeof task === 'object') screen.append(renderPerformance(task));
     const actions = node('div', 'review-actions');
     if (task?.task_id) actions.append(inspectorLink(task));
     actions.append(button('Open task record', () => { location.hash = `task=${encodeURIComponent(String(task?.task_id || ''))}`; }, 'button'));
     if (task?.status === 'reviewed') actions.append(button('Prepare a share snapshot', () => { location.hash = `share=${encodeURIComponent(String(task.task_id))}`; }, 'button secondary'));
-    app.append(actions); setFocus('h1');
+    screen.append(actions); setFocus('h1');
   }
   function renderBeforeAfter(task) {
     const group = node('div', 'before-after');
@@ -624,32 +648,35 @@
     add(beforeHead, node('h2', '', 'Intended work'));
     beforeHead.append(sourceBadge(task.baseline_source || 'agent-reported')); before.append(beforeHead);
     add(before, node('p', '', task.baseline_missing ? 'Baseline not recorded for this task.' : safeText(task.goal || 'Goal not recorded')));
+    const criteria = node('div', 'review-criteria');
+    fillList(criteria, 'Success criteria', task.success_criteria); before.append(criteria);
     const after = node('section', 'ba-card after'); const afterHead = node('div', 'preview-toolbar');
     add(afterHead, node('h2', '', 'Recorded result'));
     afterHead.append(sourceBadge(task.result ? 'agent-reported' : undefined)); after.append(afterHead);
     add(after, node('p', '', safeText(task.result || 'No result recorded')));
     group.append(before, after); return group;
   }
-  function renderTaskBrief(task) {
-    const body = node('div');
-    if (!task.baseline_missing) body.append(valueBlock('Goal', task.goal));
-    const criteria = node('div', 'content-block'); fillList(criteria, 'Success criteria', task.success_criteria); body.append(criteria);
-    return section('Task brief', body);
-  }
-  function renderReview(task, message = '') {
+  function renderReview(task) {
     if (!['awaiting_review', 'interrupted'].includes(task?.status)) { renderReviewStatus(task); return; }
     app.replaceChildren(); navState('work');
-    const steps = node('div', 'stepper'); ['1 · Review', '2 · Share'].forEach((v, i) => { const s = node('span', i === 0 ? 'active' : '', v); steps.append(s); }); app.append(steps);
-    const hero = node('div', 'hero'); const copy = node('div'); add(copy, node('p', 'eyebrow', 'Task review'));
-    add(copy, node('h1', '', safeText(task.title || 'Untitled task'))); add(copy, node('p', 'lede', 'Compare the result with the goal and criteria. Use your judgment for ratings; resource readings are shown separately.')); hero.append(copy); app.append(hero);
-    const reviewContext = node('div', 'review-context');
-    reviewContext.append(renderBeforeAfter(task), renderTaskBrief(task), renderPerformance(task)); app.append(reviewContext);
+    const screen = add(app, node('div', 'review-screen'));
+    const heading = reviewHeading(task, 'Compare the result with the goal and success criteria, then rate the task.');
+    screen.append(heading);
+    const columns = add(screen, node('div', 'review-layout'));
+    const reviewContext = add(columns, node('div', 'review-context'));
+    reviewContext.append(renderBeforeAfter(task));
+    const resources = add(reviewContext, node('details', 'review-resources'));
+    add(resources, node('summary', '', 'Recorded resources'));
+    resources.append(renderResourceSection(task));
     reviewContext.append(inspectorLink(task));
-    if (message) { const notice = node('div', 'error', message); notice.setAttribute('role', 'alert'); app.append(notice); }
-    const form = node('form', 'panel'); form.id = 'review-form'; form.addEventListener('submit', saveReview);
-    add(form, node('h2', '', 'Did the task reach its goal?'));
-    const binary = node('fieldset', 'form-row'); binary.style.border = '0'; binary.style.padding = '0';
-    add(binary, node('legend', 'field-label', 'Completion · required'));
+
+    const form = add(columns, node('form', 'panel'));
+    form.id = 'review-form'; form.addEventListener('submit', saveReview);
+    const formTitle = add(form, node('h2', '', 'Rate this task'));
+    formTitle.tabIndex = -1;
+    heading.append(button('Jump to rating', () => formTitle.focus(), 'button tertiary jump-to-rating'));
+    const binary = node('fieldset', 'form-row');
+    add(binary, node('legend', 'field-label', 'Did the task reach its goal?'));
     const choices = node('div', 'choice-row');
     [['yes', 'Yes', 'The result met the goal and criteria.'], ['no', 'No', 'The result missed some or all of the goal.']].forEach(([value, title, desc]) => {
       const label = node('label', 'choice-card'); const radio = node('input'); radio.type = 'radio'; radio.name = 'completion'; radio.value = value; radio.required = true; radio.checked = task.review?.completion === value;
@@ -661,15 +688,15 @@
     const reasonGrid = node('div', 'reason-grid');
     GAP_REASONS.forEach(([key, label]) => { const chip = node('label', 'reason-chip'); const check = node('input'); check.type = 'checkbox'; check.name = 'gap_reasons'; check.value = key; check.checked = Array.isArray(task.review?.gap_reasons) && task.review.gap_reasons.includes(key); chip.append(check, document.createTextNode(label)); reasonGrid.append(chip); });
     reasonsWrap.append(reasonGrid); form.append(reasonsWrap);
-    add(form, node('h2', '', 'Rate the result'));
     const ratingGroup = node('div', 'rating-group');
-    ratingGroup.append(ratingControl('overall', 'Overall', 'Required · overall task performance', task.review?.ratings?.overall, true));
+    ratingGroup.append(ratingControl('overall', 'Overall', 'Required', task.review?.ratings?.overall, true));
     OPTIONAL_RATINGS.forEach(([key, label, hint]) => ratingGroup.append(ratingControl(key, label, `Optional · ${hint}`, task.review?.ratings?.[key], false)));
     form.append(ratingGroup);
     const help = node('p', 'form-help', 'Ratings use a 1 to 5 scale. Leave optional dimensions unrated if you cannot judge them.'); form.append(help);
+    const err = node('div', 'inline-error'); err.id = 'review-error'; err.setAttribute('role', 'alert'); err.hidden = true; form.append(err);
     const buttons = node('div', 'review-actions'); const save = node('button', 'button', task.review ? 'Save updated review' : 'Save review'); save.type = 'submit'; buttons.append(save);
     buttons.append(button('Cancel', () => { location.hash = `task=${encodeURIComponent(String(task.task_id))}`; }, 'button secondary')); form.append(buttons);
-    const err = node('div', 'inline-error'); err.id = 'review-error'; err.hidden = true; form.append(err); app.append(form); setFocus('h1');
+    setFocus('h1');
   }
   async function saveReview(event) {
     event.preventDefault(); const form = event.currentTarget; const err = form.querySelector('#review-error'); err.hidden = true;
