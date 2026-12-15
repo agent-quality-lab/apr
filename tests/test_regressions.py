@@ -427,6 +427,9 @@ class FormLockContractTest(unittest.TestCase):
         with open(os.path.join(REPO_ROOT, "rating-popup", "app.js"),
                   encoding="utf-8") as handle:
             cls.js = handle.read()
+        with open(os.path.join(REPO_ROOT, "rating-popup", "index.html"),
+                  encoding="utf-8") as handle:
+            cls.html = handle.read()
 
     def test_terminal_lock_state_set_by_lock_form(self):
         self.assertIn("var formLocked = false", self.js)
@@ -444,9 +447,17 @@ class FormLockContractTest(unittest.TestCase):
         self.assertIn('btnRetry.addEventListener("click", function () {\n'
                       "    if (busy || formLocked) return;", self.js)
 
-    def test_conflict_saved_path_keeps_readonly_confirmation(self):
+    def test_conflict_saved_path_announces_and_focuses_saved_heading(self):
         self.assertIn("await loadCard();\n"
-                      "          if (formLocked) {", self.js)
+                      "          if (formLocked) {\n"
+                      '            showConfirmation("This review is already saved. '
+                      'The saved snapshot and ratings are shown above.");\n'
+                      '            var savedHeading = document.getElementById("saved-heading");\n'
+                      '            savedHeading.setAttribute("aria-describedby", "confirmation");\n'
+                      '            savedHeading.focus();\n'
+                      '            return;', self.js)
+        self.assertIn('<h2 id="saved-heading" tabindex="-1">Review saved</h2>',
+                      self.html)
         self.assertIn("} catch (error) {\n"
                       "      if (formLocked) {", self.js)
         self.assertNotIn("lockForm(null)", self.js)

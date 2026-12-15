@@ -93,7 +93,9 @@
     var value = ratings[key];
     row.querySelectorAll(".stars button").forEach(function (btn) {
       var v = Number(btn.getAttribute("data-value"));
-      btn.classList.toggle("lit", v <= value);
+      var filled = v <= value;
+      btn.classList.toggle("lit", filled);
+      btn.textContent = filled ? "★" : "☆";
       btn.setAttribute("aria-pressed", v === value ? "true" : "false");
     });
   }
@@ -220,7 +222,10 @@
         if (response.status === 409) {
           await loadCard();
           if (formLocked) {
-            setBusy(false);
+            showConfirmation("This review is already saved. The saved snapshot and ratings are shown above.");
+            var savedHeading = document.getElementById("saved-heading");
+            savedHeading.setAttribute("aria-describedby", "confirmation");
+            savedHeading.focus();
             return;
           }
           throw new Error((result.error || "This card changed.") +
@@ -282,15 +287,22 @@
   }
 
   function starSummary(savedRatings) {
-    return ["overall", "quality", "speed", "resource_efficiency"]
-      .map(function (key) { return key + " " + savedRatings[key] + "/5"; }).join(" · ");
+    return [["overall", "Overall"], ["quality", "Quality"], ["speed", "Speed"],
+      ["resource_efficiency", "Resource efficiency"]].map(function (field) {
+        return field[1] + " " + savedRatings[field[0]] + "/5";
+      }).join(" · ");
   }
 
   function showSavedState(card) {
     var block = document.getElementById("saved-block");
     var detail = document.getElementById("saved-detail");
     var saved = card.saved || {};
-    detail.textContent = "Saved " + (saved.recorded_at || "earlier") +
+    var recordedAt = saved.recorded_at;
+    if (recordedAt) {
+      var date = new Date(recordedAt);
+      if (!Number.isNaN(date.valueOf())) recordedAt = date.toLocaleString();
+    }
+    detail.textContent = "Saved " + (recordedAt || "earlier") +
       " · " + (saved.completion === "yes" ? "finished" : "not finished") +
       (saved.ratings ? " · " + starSummary(saved.ratings) : "") +
       ". This page is read-only; further saves return the same saved record.";
@@ -298,12 +310,13 @@
     document.querySelector(".binary-block").hidden = true;
     reasonsBlock.hidden = true;
     ratingsBlock.hidden = true;
-    lockForm("This review is already saved. The saved snapshot and ratings are shown above.");
+    confirmation.hidden = true;
+    lockForm();
   }
 
   function updateSummary(data) {
     document.getElementById("sample-badge").hidden = true;
-    document.getElementById("summary-heading").textContent = "This run";
+    document.getElementById("summary-heading").textContent = "Task and result";
     document.getElementById("summary-task").textContent = readable(data.task);
     document.getElementById("summary-result").textContent = readable(data.result);
     document.getElementById("summary-action").textContent = readable(data.action);
