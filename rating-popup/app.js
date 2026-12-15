@@ -222,7 +222,10 @@
         if (response.status === 409) {
           await loadCard();
           if (formLocked) {
-            setBusy(false);
+            showConfirmation("This review is already saved. The saved snapshot and ratings are shown above.");
+            var savedHeading = document.getElementById("saved-heading");
+            savedHeading.setAttribute("aria-describedby", "confirmation");
+            savedHeading.focus();
             return;
           }
           throw new Error((result.error || "This card changed.") +

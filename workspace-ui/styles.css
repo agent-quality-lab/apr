@@ -159,6 +159,10 @@
   margin: 0 0 4px;
 }
 
+.criteria > li {
+  white-space: pre-wrap;
+}
+
 :is(.review-screen, .task-record) .source-tag {
   font-size: .6875rem;
   font-weight: 650;

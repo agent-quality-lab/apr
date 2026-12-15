@@ -57,13 +57,13 @@
     </section>
 
     <section id="saved-block" class="saved-block" hidden aria-label="Saved rating">
-      <h2>Review saved</h2>
+      <h2 id="saved-heading" tabindex="-1">Review saved</h2>
       <p id="saved-detail"></p>
     </section>
 
     <section class="binary-block" aria-labelledby="binary-question">
       <h2 id="binary-question">Did the task reach its goal?</h2>
-      <div class="binary-row" role="group" aria-label="Did the agent finish the job?">
+      <div class="binary-row" role="group" aria-labelledby="binary-question">
         <button type="button" id="btn-yes" class="binary-btn" aria-pressed="false">Yes</button>
         <button type="button" id="btn-no" class="binary-btn" aria-pressed="false">No</button>
       </div>
