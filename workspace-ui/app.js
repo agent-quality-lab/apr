@@ -73,7 +73,16 @@
     const a = node('a', style, label); a.href = href; return a;
   };
   const announce = text => { live.textContent = text; };
-  const setFocus = selector => requestAnimationFrame(() => document.querySelector(selector)?.focus());
+  let keyboardInput = false;
+  document.addEventListener('keydown', event => { if (!event.metaKey && !event.ctrlKey && !event.altKey) keyboardInput = true; }, true);
+  document.addEventListener('pointerdown', () => { keyboardInput = false; }, true);
+  const setFocus = selector => requestAnimationFrame(() => {
+    const target = document.querySelector(selector); if (!target) return;
+    // Focus always moves for assistive tech; the ring is shown only after keyboard input.
+    if (keyboardInput) target.removeAttribute('data-focus-quiet'); else target.setAttribute('data-focus-quiet', '');
+    target.addEventListener('blur', () => target.removeAttribute('data-focus-quiet'), { once: true });
+    target.focus();
+  });
   const currentHash = () => {
     const raw = location.hash.slice(1);
     try { return decodeURIComponent(raw); } catch (_) { return raw; }
@@ -134,7 +143,7 @@
   const CAPABILITY_NAMES = { task_lifecycle: 'Task recording', runtime_capture: 'Run capture', installation: 'Agent installation' };
   const CAPABILITY_VALUES = {
     _any: { available: 'Available', unavailable: 'Unavailable', manual: 'Manual', not_performed: 'Not performed' },
-    runtime_capture: { manual: 'Manual — recorded when the agent reports its work' },
+    runtime_capture: { manual: 'Manual (recorded when the agent reports its work)' },
     installation: { not_performed: 'Not done from this page' }
   };
   function installPanel() {
@@ -181,7 +190,7 @@
     }
     return node('span', '', safeText(value));
   }
-  function readableFields(data, path, tech) {
+  function readableFields(data, path, tech, usage) {
     const fields = node('dl', 'readable-fields');
     Object.entries(data).forEach(([key, value]) => {
       const label = FIELD_LABELS[key] || humanize(key);
@@ -189,10 +198,7 @@
       if (key === 'interrupted') { if (value === true) { add(fields, node('dt', '', 'Run status')); add(fields, node('dd', 'warn', 'Interrupted before it finished')); } return; }
       if (key === 'codex_resource_scope' && value && typeof value === 'object') {
         const turns = Array.isArray(value.turn_ids) ? value.turn_ids.length : 0;
-        if (turns || value.thread_id) {
-          add(fields, node('dt', '', 'Usage measured over'));
-          add(fields, node('dd', '', `${turns ? `${turns} Codex turn${turns === 1 ? '' : 's'}` : 'Codex turns'}${value.thread_id ? ' in one conversation thread' : ''}`));
-        }
+        if (turns || value.thread_id) usage.push(`${turns ? `${turns} Codex turn${turns === 1 ? '' : 's'}` : 'Codex turns'}${value.thread_id ? ' in one conversation thread' : ''}`);
         if (value.thread_id) tech.push(['Codex thread', value.thread_id]);
         if (turns) tech.push([`Codex turns (${turns})`, value.turn_ids]);
         Object.entries(value).filter(([k]) => k !== 'thread_id' && k !== 'turn_ids' && !isNoise(value[k])).forEach(([k, v]) => tech.push([[...here, humanize(k)].join(' › '), v]));
@@ -201,7 +207,7 @@
       if (isNoise(value)) return;
       if (TECH_KEY.test(key) || (typeof value === 'string' && TECH_VALUE.test(value))) { tech.push([here.join(' › '), value]); return; }
       if (value && typeof value === 'object' && !Array.isArray(value)) {
-        const nested = readableFields(value, here, tech);
+        const nested = readableFields(value, here, tech, usage);
         if (!nested.childElementCount) return;
         add(fields, node('dt', '', label)); add(fields, node('dd', 'nested')).append(nested); return;
       }
@@ -209,23 +215,29 @@
     });
     return fields;
   }
-  function readableRecord(data) {
+  function readableRecord(data, extraTech = []) {
     const wrap = node('div', 'readable-record');
     if (data === null || data === undefined || typeof data !== 'object' || Array.isArray(data)) {
-      wrap.append(isNoise(data) ? node('p', 'muted small', 'Nothing was recorded.') : readableValue(data)); return wrap;
+      wrap.append(isNoise(data) ? node('p', 'muted small', 'Nothing was recorded.') : readableValue(data)); if (extraTech.length) wrap.append(techDetails(extraTech)); return wrap;
     }
-    const tech = []; const fields = readableFields(data, [], tech);
+    const tech = [...extraTech]; const usage = []; const fields = readableFields(data, [], tech, usage);
+    usage.forEach(text => { add(fields, node('dt', '', 'Usage window')); add(fields, node('dd', '', text)); });
     if (fields.childElementCount) wrap.append(fields); else add(wrap, node('p', 'muted small', 'Only internal identifiers were recorded.'));
-    if (tech.length) {
-      const d = add(wrap, node('details', 'tech-details')); add(d, node('summary', '', 'Technical identifiers'));
+    if (tech.length) wrap.append(techDetails(tech));
+    return wrap;
+  }
+  function techDetails(tech) {
+    {
+      const d = node('details', 'tech-details'); add(d, node('summary', '', 'Technical identifiers'));
       const list = add(d, node('dl', 'tech-fields'));
       tech.forEach(([label, value]) => {
         add(list, node('dt', '', label)); const dd = add(list, node('dd'));
         (Array.isArray(value) ? value : [value]).forEach(v => add(dd, node('code', '', safeText(v))));
       });
+      return d;
     }
-    return wrap;
   }
+  const KIND_LABELS = { milestone: 'Milestone', setup: 'Setup', context: 'Context note', artifact: 'Artifact', criteria: 'Success criteria', resource: 'Resource usage', inspector: 'File-read evidence' };
   const HARNESS_MODES = {
     existing: ['Existing harness', 'The agent ran in a harness the user already works with. APR only recorded it.'],
     newcomer: ['No dedicated harness', 'Recorded with the standard task format. No harness setup was assumed.']
@@ -549,13 +561,13 @@
     const list = node('div', 'evidence-list');
     entries.forEach(item => {
       const card = node('article', 'evidence-item'); const header = node('div', 'preview-toolbar');
-      add(header, badge(safeText(item.kind || 'evidence'))); header.append(sourceBadge(item.source));
-      if (item.event_id) add(header, node('span', 'small muted', `Event ${safeText(item.event_id)}`)); card.append(header);
+      add(header, node('strong', 'evidence-kind', KIND_LABELS[item.kind] || humanize(item.kind || 'Record'))); header.append(sourceChip(item.source)); card.append(header);
+      const eventTech = item.event_id ? [['Event', item.event_id]] : [];
       if (item.kind === 'inspector') {
-        card.append(inspectorLink(state.current)); list.append(card); return;
+        card.append(inspectorLink(state.current)); if (eventTech.length) card.append(techDetails(eventTech)); list.append(card); return;
       }
       const d = node('details'); add(d, node('summary', '', 'Show raw record'));
-      const pre = node('p'); pre.textContent = safeText(item.data); d.append(pre); card.append(readableRecord(item.data), d); list.append(card);
+      const pre = node('p'); pre.textContent = safeText(item.data); d.append(pre); card.append(readableRecord(item.data, eventTech), d); list.append(card);
     }); parent.append(list);
   }
 
@@ -655,7 +667,8 @@
       body.append(inspectorEvidence(later, {}, true)); main.append(section('After the saved review', body));
     }
     const brief = node('div');
-    add(brief, node('p', 'small muted', `Baseline source · ${SOURCE_LABELS[task.baseline_source] || 'Not recorded'}`));
+    const briefSource = add(brief, node('p', 'brief-source')); briefSource.append(sourceChip(task.baseline_source));
+    if (sourceHint(task.baseline_source)) add(briefSource, node('span', 'small muted', sourceHint(task.baseline_source)));
     [['Original goal', task.baseline_missing ? 'Baseline unavailable' : task.goal],
      ['Original success criteria', task.success_criteria], ['Recorded result', task.result]].forEach(([label, value]) => {
       const block = add(brief, node('div', 'content-block')); add(block, node('h3', '', label));

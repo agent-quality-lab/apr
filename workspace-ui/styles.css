@@ -442,3 +442,13 @@
 .harness-summary dd{margin:0}
 .harness-summary dd small{display:block;font-size:.76rem;margin-top:2px}
 @media (max-width:560px){.harness-summary,.readable-fields,.tech-fields{grid-template-columns:1fr}}
+
+/* Inspector title: focusable for screen readers, outline only for visible keyboard focus */
+.inspector-heading h1{width:fit-content;max-width:100%}
+.inspector-heading h1:focus:not(:focus-visible),[data-focus-quiet]:focus{outline:none}
+.inspector-heading h1:focus-visible:not([data-focus-quiet]){outline:2px solid var(--focus);outline-offset:4px}
+
+/* Readable evidence card header and task brief source */
+.evidence-kind{font-size:.86rem;margin-right:auto}
+.evidence-item .preview-toolbar{justify-content:flex-start;gap:10px}
+.brief-source{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 4px}
