@@ -73,7 +73,16 @@
     const a = node('a', style, label); a.href = href; return a;
   };
   const announce = text => { live.textContent = text; };
-  const setFocus = selector => requestAnimationFrame(() => document.querySelector(selector)?.focus());
+  let keyboardInput = false;
+  document.addEventListener('keydown', event => { if (!event.metaKey && !event.ctrlKey && !event.altKey) keyboardInput = true; }, true);
+  document.addEventListener('pointerdown', () => { keyboardInput = false; }, true);
+  const setFocus = selector => requestAnimationFrame(() => {
+    const target = document.querySelector(selector); if (!target) return;
+    // Focus always moves for assistive tech; the ring is shown only after keyboard input.
+    if (keyboardInput) target.removeAttribute('data-focus-quiet'); else target.setAttribute('data-focus-quiet', '');
+    target.addEventListener('blur', () => target.removeAttribute('data-focus-quiet'), { once: true });
+    target.focus();
+  });
   const currentHash = () => {
     const raw = location.hash.slice(1);
     try { return decodeURIComponent(raw); } catch (_) { return raw; }
@@ -127,6 +136,138 @@
     const p = node('p', '', safeText(value)); div.append(p); return div;
   }
   function badge(text) { return node('span', 'badge', text); }
+  function humanize(key) {
+    const text = String(key).replaceAll('_', ' ').replaceAll('-', ' ').trim();
+    return text ? text[0].toUpperCase() + text.slice(1) : '';
+  }
+  const CAPABILITY_NAMES = { task_lifecycle: 'Task recording', runtime_capture: 'Run capture', installation: 'Agent installation' };
+  const CAPABILITY_VALUES = {
+    _any: { available: 'Available', unavailable: 'Unavailable', manual: 'Manual', not_performed: 'Not performed' },
+    runtime_capture: { manual: 'Manual (recorded when the agent reports its work)' },
+    installation: { not_performed: 'Not done from this page' }
+  };
+  function installPanel() {
+    const panel = node('section', 'panel install-panel');
+    add(panel, node('h2', '', 'Install APR in your agent'));
+    add(panel, node('p', '', 'Recording starts once APR is installed in the agent you work with. Installation happens in Codex or Claude Code, not on this page.'));
+    const guide = node('a', 'text-button', 'Install APR in Codex or Claude Code');
+    guide.href = 'https://github.com/agent-quality-lab/apr#agent-performance-review';
+    guide.target = '_blank'; guide.rel = 'noopener noreferrer'; panel.append(guide);
+    return panel;
+  }
+  const SOURCE_PHRASES = {
+    'agent-reported': ['Reported by the agent', 'The agent supplied this record. APR has not verified it.'],
+    'user-stated': ['Stated by the user', 'Entered by the person who started the task.'],
+    'runtime-observed': ['Observed during the run', 'Recorded by APR from the runtime, not written by the agent.'],
+    imported: ['Imported', 'Copied in from an earlier record.']
+  };
+  function sourceChip(source) {
+    const [text, hint] = SOURCE_PHRASES[source] || ['Source unknown', 'No source was recorded for this entry.'];
+    const chip = node('span', `source-tag ${(source || '').replace(/[^a-z-]/g, '')}`, text); chip.title = hint; return chip;
+  }
+  function sourceHint(source) { return (SOURCE_PHRASES[source] || [])[1] || ''; }
+  const NOISE_VALUES = new Set(['', 'unknown', 'none', 'n/a', 'null', 'undefined']);
+  function isNoise(value) {
+    if (value === null || value === undefined || value === false) return true;
+    if (typeof value === 'string') return NOISE_VALUES.has(value.trim().toLowerCase());
+    if (Array.isArray(value)) return value.every(isNoise);
+    if (typeof value === 'object') return Object.values(value).every(isNoise);
+    return false;
+  }
+  const FIELD_LABELS = { result: 'Reported result', verification: 'How it was checked', tests: 'Tests', note: 'Note', summary: 'Summary', status: 'Status', step: 'Step', checks: 'Checks' };
+  const TECH_KEY = /(^|_)(id|ids|ref|refs|sha256|hash|digest|uuid)$/i;
+  const TECH_VALUE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32,})$/i;
+  function chipList(items) {
+    const list = node('ul', 'chip-list'); items.forEach(item => add(list, node('li', 'chip', safeText(item)))); return list;
+  }
+  function readableValue(value) {
+    if (value === true) return node('span', '', 'Yes');
+    if (typeof value === 'number') return node('span', '', value.toLocaleString());
+    if (Array.isArray(value)) {
+      const shown = value.filter(item => !isNoise(item));
+      if (shown.every(item => typeof item !== 'object' && String(item).length <= 40)) return chipList(shown);
+      const list = node('ul', 'criteria'); shown.forEach(item => add(list, 'li').append(typeof item === 'object' ? recordValue(item) : node('span', '', safeText(item)))); return list;
+    }
+    return node('span', '', safeText(value));
+  }
+  function readableFields(data, path, tech, usage) {
+    const fields = node('dl', 'readable-fields');
+    Object.entries(data).forEach(([key, value]) => {
+      const label = FIELD_LABELS[key] || humanize(key);
+      const here = [...path, label];
+      if (key === 'interrupted') { if (value === true) { add(fields, node('dt', '', 'Run status')); add(fields, node('dd', 'warn', 'Interrupted before it finished')); } return; }
+      if (key === 'codex_resource_scope' && value && typeof value === 'object') {
+        const turns = Array.isArray(value.turn_ids) ? value.turn_ids.length : 0;
+        if (turns || value.thread_id) usage.push(`${turns ? `${turns} Codex turn${turns === 1 ? '' : 's'}` : 'Codex turns'}${value.thread_id ? ' in one conversation thread' : ''}`);
+        if (value.thread_id) tech.push(['Codex thread', value.thread_id]);
+        if (turns) tech.push([`Codex turns (${turns})`, value.turn_ids]);
+        Object.entries(value).filter(([k]) => k !== 'thread_id' && k !== 'turn_ids' && !isNoise(value[k])).forEach(([k, v]) => tech.push([[...here, humanize(k)].join(' › '), v]));
+        return;
+      }
+      if (isNoise(value)) return;
+      if (TECH_KEY.test(key) || (typeof value === 'string' && TECH_VALUE.test(value))) { tech.push([here.join(' › '), value]); return; }
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const nested = readableFields(value, here, tech, usage);
+        if (!nested.childElementCount) return;
+        add(fields, node('dt', '', label)); add(fields, node('dd', 'nested')).append(nested); return;
+      }
+      add(fields, node('dt', '', label)); add(fields, node('dd')).append(readableValue(value));
+    });
+    return fields;
+  }
+  function readableRecord(data, extraTech = []) {
+    const wrap = node('div', 'readable-record');
+    if (data === null || data === undefined || typeof data !== 'object' || Array.isArray(data)) {
+      wrap.append(isNoise(data) ? node('p', 'muted small', 'Nothing was recorded.') : readableValue(data)); if (extraTech.length) wrap.append(techDetails(extraTech)); return wrap;
+    }
+    const tech = [...extraTech]; const usage = []; const fields = readableFields(data, [], tech, usage);
+    usage.forEach(text => { add(fields, node('dt', '', 'Usage window')); add(fields, node('dd', '', text)); });
+    if (fields.childElementCount) wrap.append(fields); else add(wrap, node('p', 'muted small', 'Only internal identifiers were recorded.'));
+    if (tech.length) wrap.append(techDetails(tech));
+    return wrap;
+  }
+  function techDetails(tech) {
+    {
+      const d = node('details', 'tech-details'); add(d, node('summary', '', 'Technical identifiers'));
+      const list = add(d, node('dl', 'tech-fields'));
+      tech.forEach(([label, value]) => {
+        add(list, node('dt', '', label)); const dd = add(list, node('dd'));
+        (Array.isArray(value) ? value : [value]).forEach(v => add(dd, node('code', '', safeText(v))));
+      });
+      return d;
+    }
+  }
+  const KIND_LABELS = { milestone: 'Milestone', setup: 'Setup', context: 'Context note', artifact: 'Artifact', criteria: 'Success criteria', resource: 'Resource usage', inspector: 'File-read evidence' };
+  const HARNESS_MODES = {
+    existing: ['Existing harness', 'The agent ran in a harness the user already works with. APR only recorded it.'],
+    newcomer: ['No dedicated harness', 'Recorded with the standard task format. No harness setup was assumed.']
+  };
+  function renderHarnessSummary(body, harness, task) {
+    const list = node('dl', 'harness-summary');
+    const row = (label, content, hint) => {
+      add(list, node('dt', '', label)); const dd = add(list, node('dd'));
+      dd.append(typeof content === 'string' ? node('span', '', content) : content);
+      if (hint) add(dd, node('small', 'muted', hint));
+    };
+    const keep = value => !isNoise(value);
+    const mode = HARNESS_MODES[harness.mode];
+    if (mode) row('Harness type', mode[0], mode[1]); else if (keep(harness.mode)) row('Harness type', humanize(harness.mode));
+    const name = [harness.name, harness.version].filter(keep).map(String).join(' ');
+    if (name) row('Harness', name);
+    const runtime = [task.runtime, task.model].filter(keep).map(String).join(' · ');
+    if (runtime) row('Runtime and model', runtime);
+    [['roles', 'Agent roles'], ['rules', 'Rules followed'], ['tools', 'Tools available'], ['loops', 'Work loops'], ['context_categories', 'Context supplied']].forEach(([key, label]) => {
+      const items = Array.isArray(harness[key]) ? harness[key].filter(keep) : (keep(harness[key]) ? [harness[key]] : []);
+      if (items.length) row(label, chipList(items));
+    });
+    const defs = harness.definitions && typeof harness.definitions === 'object' && !Array.isArray(harness.definitions) ? Object.entries(harness.definitions).filter(([, v]) => keep(v)) : [];
+    if (defs.length) {
+      const dl = node('dl', 'readable-fields');
+      defs.forEach(([term, meaning]) => { add(dl, node('dt', '', term)); add(dl, node('dd')).append(readableValue(meaning)); });
+      row('Definitions', dl);
+    }
+    if (list.childElementCount) body.append(list);
+  }
   function statusPill(status) {
     const p = node('span', `status-pill ${status === 'reviewed' ? 'reviewed' : status === 'interrupted' ? 'interrupted' : ''}`, STATUS_LABELS[status] || 'Status unavailable');
     return p;
@@ -321,23 +462,18 @@
     const runtime = formField('Agent runtime', 'runtime', setup.runtime || '', 'For example, Codex, Claude Code, or a team-specific runtime.');
     runtime.input.required = true; runtime.input.maxLength = 512;
     form.append(runtime.wrap);
-    const installNote = node('div', 'notice');
-    add(installNote, node('p', '', 'Saving these preferences labels this recording workspace. It does not install or connect an MCP server or set up an execution harness.'));
-    const guide = node('a', 'text-button', 'Install APR in Codex or Claude Code');
-    guide.href = 'https://github.com/agent-quality-lab/apr#agent-performance-review';
-    guide.target = '_blank'; guide.rel = 'noopener noreferrer'; installNote.append(guide);
-    form.append(installNote);
+    /* install guidance is rendered as its own panel after the form */
     const capabilityBlock = node('div', 'content-block'); add(capabilityBlock, node('h3', '', 'Service capabilities · read only'));
     const capabilityList = node('dl', 'capability-list');
     const known = setup.capabilities && typeof setup.capabilities === 'object' ? Object.entries(setup.capabilities) : [];
     if (!known.length) add(capabilityBlock, node('p', 'muted small', 'Capability status unavailable.'));
     known.forEach(([key, value]) => {
-      const row = node('div', 'capability-row'); const dt = node('dt', '', key.replaceAll('_', ' ')); const dd = node('dd', '', safeText(value)); row.append(dt, dd); capabilityList.append(row);
+      const row = node('div', 'capability-row'); const dt = node('dt', '', CAPABILITY_NAMES[key] || humanize(key)); const dd = node('dd', '', (CAPABILITY_VALUES[key] && CAPABILITY_VALUES[key][value]) || CAPABILITY_VALUES._any[value] || humanize(safeText(value))); row.append(dt, dd); capabilityList.append(row);
     });
     if (known.length) capabilityBlock.append(capabilityList);
     form.append(capabilityBlock);
-    const buttons = node('div', 'review-actions'); const save = node('button', 'button', 'Save setup'); save.type = 'submit'; buttons.append(save); form.append(buttons);
-    const err = node('div', 'inline-error'); err.hidden = true; err.id = 'setup-error'; form.append(err); app.append(form); setFocus('h1');
+    const buttons = node('div', 'review-actions setup-save'); const save = node('button', 'button', 'Save setup'); save.type = 'submit'; buttons.append(save); add(buttons, node('p', 'muted small', 'Saving only stores these two labels on this device. It does not install APR or connect to your agent.')); form.append(buttons);
+    const err = node('div', 'inline-error'); err.hidden = true; err.id = 'setup-error'; form.append(err); app.append(form); app.append(installPanel()); setFocus('h1');
   }
   async function saveSetup(event) {
     event.preventDefault(); const form = event.currentTarget; const save = form.querySelector('button[type=submit]'); const err = form.querySelector('#setup-error');
@@ -387,12 +523,11 @@
       const d = node('details', 'details-group'); const summary = node('summary', '', label); d.append(summary); const body = node('div', 'details-body');
       if (label === 'Setup') {
         const harness = task.harness && typeof task.harness === 'object' ? task.harness : {};
-        keys.forEach(key => { if (harness[key] !== undefined && harness[key] !== null && safeText(harness[key]) !== '') body.append(valueBlock(key.replaceAll('_', ' '), harness[key])); });
-        if (task.runtime) body.append(valueBlock('Runtime', task.runtime)); if (task.model) body.append(valueBlock('Model', task.model));
+        renderHarnessSummary(body, harness, task);
         if (!body.childElementCount) body.append(node('p', 'muted small', 'Setup details were not recorded.'));
       } else {
         const kinds = label === 'Process' ? ['milestone', 'setup', 'criteria'] : label === 'Context' ? ['context'] : ['artifact'];
-        if (label === 'Context' && task.context !== undefined && task.context !== null) body.append(valueBlock('Task context', task.context));
+        if (label === 'Context' && task.context !== undefined && task.context !== null) { const block = add(body, node('div', 'content-block')); add(block, node('h3', '', 'Task context')); block.append(readableRecord(task.context)); };
         const entries = Array.isArray(task.evidence) ? task.evidence.filter(item => kinds.includes(item?.kind)) : [];
         renderEvidence(body, entries, label.toLowerCase());
       }
@@ -426,13 +561,13 @@
     const list = node('div', 'evidence-list');
     entries.forEach(item => {
       const card = node('article', 'evidence-item'); const header = node('div', 'preview-toolbar');
-      add(header, badge(safeText(item.kind || 'evidence'))); header.append(sourceBadge(item.source));
-      if (item.event_id) add(header, node('span', 'small muted', `Event ${safeText(item.event_id)}`)); card.append(header);
+      add(header, node('strong', 'evidence-kind', KIND_LABELS[item.kind] || humanize(item.kind || 'Record'))); header.append(sourceChip(item.source)); card.append(header);
+      const eventTech = item.event_id ? [['Event', item.event_id]] : [];
       if (item.kind === 'inspector') {
-        card.append(inspectorLink(state.current)); list.append(card); return;
+        card.append(inspectorLink(state.current)); if (eventTech.length) card.append(techDetails(eventTech)); list.append(card); return;
       }
-      const d = node('details'); add(d, node('summary', '', 'Show recorded details'));
-      const pre = node('p'); pre.textContent = safeText(item.data); d.append(pre); card.append(d); list.append(card);
+      const d = node('details'); add(d, node('summary', '', 'Show raw record'));
+      const pre = node('p'); pre.textContent = safeText(item.data); d.append(pre); card.append(readableRecord(item.data, eventTech), d); list.append(card);
     }); parent.append(list);
   }
 
@@ -493,8 +628,8 @@
     const report = (label, source, data) => {
       const entry = add(reports, node('details', 'details-group'));
       const summary = add(entry, node('summary', '', label + ' '));
-      summary.append(badge(`Declared source · ${SOURCE_LABELS[source] || 'Unknown'}`));
-      add(entry, node('div', 'details-body')).append(recordValue(data));
+      summary.append(sourceChip(source));
+      const reportBody = add(entry, node('div', 'details-body')); if (sourceHint(source)) add(reportBody, node('p', 'muted small source-hint', sourceHint(source))); reportBody.append(readableRecord(data));
     };
     Object.entries(context || {}).forEach(([source, data]) => report('Starting context', source, data));
     events.filter(event => event?.kind === 'context' || (event?.source === 'agent-reported' && event.kind !== 'inspector'))
@@ -532,7 +667,8 @@
       body.append(inspectorEvidence(later, {}, true)); main.append(section('After the saved review', body));
     }
     const brief = node('div');
-    add(brief, node('p', 'small muted', `Baseline source · ${SOURCE_LABELS[task.baseline_source] || 'Not recorded'}`));
+    const briefSource = add(brief, node('p', 'brief-source')); briefSource.append(sourceChip(task.baseline_source));
+    if (sourceHint(task.baseline_source)) add(briefSource, node('span', 'small muted', sourceHint(task.baseline_source)));
     [['Original goal', task.baseline_missing ? 'Baseline unavailable' : task.goal],
      ['Original success criteria', task.success_criteria], ['Recorded result', task.result]].forEach(([label, value]) => {
       const block = add(brief, node('div', 'content-block')); add(block, node('h3', '', label));
