@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from importlib.util import find_spec
 from unittest.mock import patch
 from uuid import uuid4
@@ -69,6 +70,37 @@ class MeasurementsTest(unittest.TestCase):
     @unittest.skipUnless(find_spec("omnimarket"), "Optional OmniMarket integration")
     def test_native(self):
         self.exercise("native")
+
+    def test_elapsed_capture_and_opt_out(self):
+        def event(kind, sec, **extra):
+            return {'type': 'event_msg', 'timestamp': '2026-01-01T00:00:%02dZ' % sec,
+                    'payload': dict(type=kind, **extra)}
+        rows = [event('task_started', 0, turn_id='a'), event('user_message', 1),
+                event('task_complete', 3, turn_id='a', duration_ms=2500),
+                event('task_started', 10, turn_id='review')]
+        self.path.write_text(''.join(json.dumps(x) + '\n' for x in rows))
+        with patch('telemetry.datetime') as clock:
+            clock.now.return_value = datetime(2026, 1, 1, 0, 0, 20, tzinfo=timezone.utc)
+            got = measure('codex-mcp-client', {'threadId': self.thread}, 1)
+            self.assertEqual(got['elapsed_ms'], 19000)
+            self.assertEqual(got['duration_ms'], 2500)
+            self.assertNotIn('2026-', str(got))
+            os.environ['APR_TELEMETRY'] = '0'
+            self.assertEqual(measure('codex-mcp-client', {'threadId': self.thread}, 1), {})
+
+    def test_claude_bound_session_elapsed(self):
+        session = str(uuid4())
+        projects = self.root / 'projects' / 'project'
+        projects.mkdir(parents=True)
+        rows = [{'type': 'user', 'timestamp': '2026-01-01T00:00:00Z', 'message': {'content': 'work'}},
+                {'type': 'assistant', 'timestamp': '2026-01-01T00:00:03Z', 'message': {'id': 'a', 'stop_reason': 'end_turn'}},
+                {'type': 'user', 'timestamp': '2026-01-01T00:00:10Z', 'message': {'content': 'review'}}]
+        (projects / (session + '.jsonl')).write_text(''.join(json.dumps(x) + '\n' for x in rows))
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.root), CLAUDE_CODE_SESSION_ID=session):
+            with patch('telemetry.datetime') as clock:
+                clock.now.return_value = datetime(2026, 1, 1, 0, 0, 20, tzinfo=timezone.utc)
+                self.assertEqual(measure('claude-code', {}, 1)['elapsed_ms'], 20000)
+                self.assertEqual(measure('claude-ai', {}, 1), {})
 
     def test_scope_and_consent(self):
         self.assertIsNone(self.review(self.send("standalone"),completed_turns=0)["telemetry"])

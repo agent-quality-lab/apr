@@ -1,42 +1,64 @@
 # APR · Agent Performance Review
 
-After an agent finishes, say **“Rate this task.”** Compare your goal with the result, check the success criteria and run details, and save your rating. APR opens a card in chats that support MCP Apps. A local browser launcher provides the same form in text-only clients.
+After a task, say **“Rate this task.”** Compare your goal with what the agent delivered, check how long it took, and save a private rating. APR shows a review card in clients that support MCP Apps and includes a local browser form for other clients.
+
+**Codex · Claude Code · Claude Desktop on macOS**
+APR runs locally with Python 3.11+ and SQLite. No APR account, hosted database, or remote MCP connector is required.
 
 ## Install or update with one prompt
 
-Paste this into **Codex** or **Claude Code** on the computer where you work.
+Paste this into Codex or Claude Code on the computer where you work.
 
-> Install or update APR for this client from https://github.com/agent-quality-lab/apr using the installer instructions on main. Preserve my reviews and other settings. Verify the plugin and tell me how to open a review.
+> Install or update APR for this client from https://github.com/agent-quality-lab/apr. Follow the installer instructions on main, keep my existing installation source and reviews, verify the plugin, and tell me how to open a review.
 
-For **Claude Code and Claude Desktop together on a Mac**, paste this into Claude Code.
+To include Claude Desktop, ask Claude Code to set up **both Claude Code and Claude Desktop**. To enable local timing, add **“Enable local task measurements.”** Start a fresh session after installing. Fully quit and reopen Claude Desktop if you updated it.
 
-> Install or update APR from https://github.com/agent-quality-lab/apr for both Claude Code and Claude Desktop on this Mac. Follow the installer instructions on main, preserve existing reviews and unrelated settings, verify both registrations, and tell me when to restart.
+## Install directly from GitHub
 
-Use Git, Python 3.11+ and the relevant client CLI on your PATH on macOS or Linux. Claude Desktop registration supports macOS and can also run on its own from a terminal. The standalone plugin uses Python's built-in SQLite support. No APR account, hosted database or separate service setup is required.
+For **new installations**, use the commands for your client with Git and Python 3.11+ on your PATH. Both clients install the same [self-contained plugin](plugins/apr/). The display name is **APR**. The ID stays `apr-inline@apr-local` so existing installations keep their identity.
+
+**Already have APR?** Use the prompt above or update through your existing source. Adding a second source with the same name can cause Codex to reject it or Claude Code to replace the previous source.
+
+### Codex
+
+```sh
+codex plugin marketplace add agent-quality-lab/apr
+codex plugin add apr-inline@apr-local
+```
+
+### Claude Code
+
+```sh
+claude plugin marketplace add agent-quality-lab/apr
+claude plugin install apr-inline@apr-local --scope user
+```
+
+### Claude Desktop
+
+Claude Desktop uses the same server through its local MCP configuration. Use the Mac installer below. The Claude Code plugin alone does not register a server for standalone Desktop chats.
 
 <a id="local-mcp-setup"></a>
 
 ## Installer instructions for the agent
 
-1. Use a fresh temporary checkout of the public repository. Leave existing checkouts, legacy MCP registrations, review databases and customized settings in place. Check for a custom data directory before upgrading. Use normal client approvals.
-2. From the checkout, run the command for the requested client. If the user explicitly wants automatic **local** usage measurements, append `--telemetry`. Otherwise keep their existing preference. New installations default to off.
-3. Check the exit status and the version and enabled state of `apr-inline@apr-local` in `codex plugin list --json` or `claude plugin list --json`. For Claude Desktop check only the `APR` entry in its local MCP configuration. Never print the entire configuration. Report conflicts or disabled plugins without overwriting them.
-4. Tell the user to start a new session and fully quit and reopen Claude Desktop if it was updated. After a task, say **“Rate this task.”** Only the person selects ratings or skips a review.
+1. Check the client's `plugin marketplace list --json` and `plugin list --json` for `apr-local` and `apr-inline@apr-local`. Keep existing reviews, custom data directories, legacy links, and unrelated client settings. Never print private configurations.
+2. For an existing GitHub installation from this repo, use the [client update commands](docs/operators/apr-plugin.md#github-installs). For a fresh install, the direct commands above work. Use the local installer below for an existing local bundle, a trial, or a Mac setup that includes Claude Desktop. If Claude Code already uses GitHub, install only the Desktop part locally. Stop on an unknown source.
+3. For local setup, use a fresh temporary checkout of this repository and run the appropriate command from its root. Use normal client approvals. Add `--telemetry` only on explicit request. Otherwise keep the current preference. New installations default to off.
+4. Confirm the expected version and enabled state using the client's plugin list. For Claude Desktop check only its `APR` entry. Report disabled or conflicting registrations. Ask the user to start a fresh chat and say **“Rate this task.”** Only the person selects ratings or skips a review.
 
-| Client | Command from the checkout |
+| Client | Local installer |
 | --- | --- |
 | Codex | `python3 -I -B install.py codex` |
 | Claude Code | `python3 -I -B install.py claude-code` |
 | Claude Desktop on macOS | `python3 -I -B install.py claude-desktop` |
 | Both Claude clients on macOS | `python3 -I -B install.py claude-code claude-desktop` |
 
-The installer builds a self-contained bundle in `~/.local/share/apr-plugin/bundle`, tests its local MCP server on temporary data, then registers the selected clients. Codex and Claude Code use a local plugin marketplace. Claude Desktop starts the same server through its local MCP configuration. The source checkout is no longer needed by the new plugin. Keep any checkout used by the legacy service.
+## Time and review history
 
-## Reviews and run details
+**Time to review** runs from the first selected task prompt or recorded turn start until APR receives the review request. It includes pauses. **Time in completed turns** in run details adds up the durations of the selected turns. Neither value measures CPU time. APR shows missing timing as unavailable.
 
-- Open **Success criteria and run details** for the rubric and available measurements. **Back to review** keeps your draft. For a retrospective review, the agent derives criteria from your request and APR labels their origin.
-- To reopen saved or pending tasks, run `~/.local/share/apr-plugin/bundle/review`. The launcher uses a temporary loopback server. Use `--demo` to try the form with disposable samples.
-- APR keeps the public SQLite database and the earlier local trial database in place. When both exist, the launcher shows both histories. A customized store can be selected with `--data-dir "/absolute/path/to/directory"` pointing to an existing directory containing `reviews.db`.
-- With measurements enabled, APR reads the matched local Codex or Claude Code session for the selected completed turns at review time. It saves available counters, model and tool labels separately from the review. Claude Desktop may have no matching usage records. Missing values stay unknown. Use `--no-telemetry` to turn this off for the plugin.
+To enable local timing after a direct install, run `python3 -I -B install.py settings --telemetry` from a checkout of this repo. Use `--no-telemetry` to turn it off. The settings command does not register plugins. Measurements require a matching local Codex or Claude Code session with usable timestamps. APR keeps aggregate measurements separate from reviews.
 
-[Plugin setup, privacy and OmniNode compatibility](docs/operators/apr-plugin.md) · [Legacy local MCP service](docs/operators/local-mcp.md) · [MIT License](LICENSE)
+The plugin opens existing public and trial SQLite histories in place. To browse previous reviews, run `python3 -I -B local_review.py` from the repository or `~/.local/share/apr-plugin/bundle/review` with the local installer. Use `--demo` for temporary samples.
+
+[Plugin and storage guide](docs/operators/apr-plugin.md) · [Legacy browser service](docs/operators/local-mcp.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

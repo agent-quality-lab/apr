@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from codex_plugin_install import install_codex, _cli
+from installers.codex_plugin_install import install_codex, _cli
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +30,7 @@ class CodexInstallTest(unittest.TestCase):
 
     def make_bundle(self, path, version):
         (path / '.agents/plugins').mkdir(parents=True)
-        shutil.copytree(ROOT / 'plugin', path / 'plugin')
+        shutil.copytree(ROOT / 'plugins/apr', path / 'plugin')
         plugin = path / 'plugin/plugin.json'
         manifest = json.loads(plugin.read_text())
         manifest['version'] = version
@@ -70,7 +70,7 @@ class CodexInstallTest(unittest.TestCase):
             if args == ('add', 'apr-inline@apr-local') and Path(_cli('marketplace', 'list')['marketplaces'][0]['root']).resolve() == self.bundle.resolve():
                 raise RuntimeError('simulated failure')
             return _cli(*args)
-        with patch('codex_plugin_install._cli', side_effect=fail_new_plugin):
+        with patch('installers.codex_plugin_install._cli', side_effect=fail_new_plugin):
             with self.assertRaisesRegex(RuntimeError, 'simulated failure'):
                 install_codex(self.bundle)
         self.assertEqual(Path(_cli('marketplace', 'list')['marketplaces'][0]['root']).resolve(), self.trial.resolve())

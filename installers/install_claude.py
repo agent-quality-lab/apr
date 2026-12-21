@@ -82,4 +82,4 @@ def install_desktop(bundle: Path):
 
 
 if __name__ == "__main__":
-    print("APR", install_desktop(Path(__file__).resolve().parent))
+    raise SystemExit("Use python3 -I -B install.py claude-desktop from the repository root.")

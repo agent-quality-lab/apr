@@ -8,8 +8,8 @@ from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import claude_plugin_install
-import install_claude
+from installers import claude_plugin_install
+from installers import install_claude
 
 
 class ClaudeInstallerTests(unittest.TestCase):

@@ -16,6 +16,7 @@ h2{font-size:18px;line-height:1.35;letter-spacing:-.4px}
 #facts p{white-space:pre-wrap;font-size:14px}
 #facts b{color:var(--muted);display:block;font-size:12px;letter-spacing:.025em;margin-bottom:4px}
 #facts div+div{padding-left:20px;border-left:1px solid var(--line)}
+#reviewTime{display:inline-flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:14px;padding:7px 12px;background:var(--tint);border-radius:10px;font-size:13px;color:var(--muted)}#reviewTime strong{font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
 #showDetails{color:var(--blue);padding:0;text-align:left}
 ul{padding-left:19px;margin:5px 0 10px}#more p{margin:5px 0}
 form{border-top:1px solid var(--line);padding-top:12px;padding-bottom:10px}
@@ -53,6 +54,7 @@ footer{border-top:1px solid var(--line);padding-top:14px;padding-bottom:14px}
 <div id="reviewPage">
 <section>
 <h1 id="title"></h1><p class="meta" id="byline"></p>
+<p id="reviewTime"><span>Time to review</span><strong id="elapsed">Unavailable</strong></p>
 <div id="facts"><div><b id="goalLabel">You asked for</b><p id="goal"></p></div><div><b>Agent reported</b><p id="result"></p></div></div>
 <button id="showDetails" type="button">Success criteria and run details →</button>
 </section>
@@ -97,6 +99,15 @@ function context(ctx){
   if(Number.isFinite(width)&&width>0)document.body.style.maxWidth=width+"px";
 }
 function resize(){post({method:'ui/notifications/size-changed',params:{height:Math.ceil(document.querySelector('main').getBoundingClientRect().height)+5}})}
+function validTime(value){return Number.isFinite(value)&&value>=0}
+function duration(ms){
+  const seconds=Math.round(ms/100)/10;
+  if(seconds<60)return `${seconds} s`;
+  const minutes=Math.floor(seconds/60), remainder=Number((seconds%60).toFixed(1));
+  if(minutes<60)return `${minutes} min ${remainder} s`;
+  const hours=Math.floor(minutes/60), mins=minutes%60;
+  return `${hours} hr ${mins} min`;
+}
 function node(tag,text){const item=document.createElement(tag);item.textContent=text;return item}
 function rating(key,optional=false){
   const row=node('div',''),title=node('span',metrics[key]);row.className='row';
@@ -130,6 +141,7 @@ function display(meta){
   el('loading').hidden=true;el('view').hidden=false;
   el('title').textContent=card.title;el('detailsContext').textContent=card.title;
   el('byline').textContent=[native?'OmniNode':'Standalone',card.runtime,run.model,card.status==='interrupted'?'Interrupted':'',card.baseline_missing?'Goal reconstructed after start':''].filter(Boolean).join(' · ');
+  if(validTime(card.telemetry?.elapsed_ms))el('elapsed').textContent=duration(card.telemetry.elapsed_ms);
   el('goalLabel').textContent=card.baseline_source==='user-stated'&&!card.baseline_missing?'You asked for':'Task goal';
   el('goal').textContent=card.goal;el('result').textContent=card.result||'No result provided';
   el('more').append(node('h2','Success criteria'));
@@ -152,7 +164,7 @@ function display(meta){
   if(telemetry){
     const source={'codex':'Codex','claude-code':'Claude Code','mcp':'MCP'}[telemetry.source]||telemetry.source;
     const scope={task:'Completed task turns',turn:'Previous completed turn',review:'Review session'}[telemetry.scope]||'Recorded scope';
-    const fields={turns:'Turns',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',duration_ms:'Duration',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
+    const fields={turns:'Turns',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',elapsed_ms:'Time to review',duration_ms:'Time in completed turns',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
     const values={...telemetry};
     if(!Number.isFinite(values.total_tokens)&&telemetry.source==='claude-code'&&['input_tokens','output_tokens','cached_input_tokens','cache_creation_tokens'].every(k=>Number.isFinite(values[k])))values.total_tokens=values.input_tokens+values.output_tokens+values.cached_input_tokens+values.cache_creation_tokens;
     const hasData=Object.keys(fields).some(k=>Number.isFinite(values[k]))||telemetry.models?.length||telemetry.tools?.length||telemetry.effort;
@@ -163,13 +175,17 @@ function display(meta){
       if(telemetry.tools?.length)row(measured,'Tools',telemetry.tools.join(', '));
       for(const [key,label] of Object.entries(fields))if(Number.isFinite(values[key])){
         let value=values[key].toLocaleString();
-        if(key==='duration_ms'){const seconds=values[key]/1000;value=seconds<60?`${Number(seconds.toFixed(1))} s`:`${Math.floor(seconds/60)} min ${Number((seconds%60).toFixed(1))} s`}
+        if(key==='duration_ms'||key==='elapsed_ms'){if(!validTime(values[key]))continue;value=duration(values[key])}
         row(measured,label,value);
       }
     }
+    note('Time to review runs from the first selected user prompt or turn start to the APR request, including pauses. Time in completed turns adds up the recorded duration of each turn.');
     if(!['input_tokens','output_tokens','total_tokens'].some(key=>Number.isFinite(values[key])))note([telemetry.host,'Token and usage data were not provided for this scope.'].filter(Boolean).join(' · '));
     else if(!Number.isFinite(values.tool_calls))note('Tool call count was not provided for this scope.');
-  }else note('The host did not provide task measurements. Token and tool call counts are unavailable.');
+  }else {
+    note('Timing is unavailable. APR needs enabled measurements and a matching session with timestamps.');
+    note('Token and tool call counts are unavailable.');
+  }
   const reportedTools=(run.tools||[]).filter(name=>!telemetry?.tools?.includes(name));
   const reportedModel=run.model&&!telemetry?.models?.includes(run.model);
   if(reportedModel||reportedTools.length||run.resources?.length){
@@ -250,7 +266,7 @@ function legacyData(){
   }
 }
 window.addEventListener('openai:set_globals',legacyData);
-if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.2.2'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
+if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.3.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
   context(h?.hostContext);
   post({method:'ui/notifications/initialized',params:{}});
   new ResizeObserver(resize).observe(document.querySelector('main'));resize();
