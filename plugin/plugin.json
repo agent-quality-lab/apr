@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "apr-inline",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Rate a task in chat and see its run details. Reviews stay local.",
   "author": {"name": "Agent Performance Review"},
   "extensions": {"com.openai": {
