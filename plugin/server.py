@@ -1,0 +1,265 @@
+"""APR. Local stdio MCP App with an isolated store per backend."""
+import json
+import os
+import secrets
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from contracts import START, FINISH, TASK, SUBMIT, REVIEW, SCORES, obj, validate
+
+from telemetry import Measurements, measure
+
+URI = "ui://apr/review-v3.html"
+MIME = "text/html;profile=mcp-app"
+RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
+VERSION = "0.2.1"
+VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def tool(name, description, schema, read=False, meta=None):
+    item = dict(name=name, description=description, inputSchema=schema,
+                annotations=dict(readOnlyHint=read, destructiveHint=False, openWorldHint=False))
+    if meta:
+        item["_meta"] = meta
+    return item
+
+
+TOOLS = [
+    tool("review_task", "When a person asks to rate this task, use APR once to open the review card. "
+         "Summarize the task in this conversation, including gaps. Use a unique request_id per delivery. "
+         "Include only known model and tools in run_details. Measurements default to the previous "
+         "completed turn. Never submit scores. Reopen an existing card with show_review.",
+         REVIEW, meta={"ui": {"resourceUri": URI, "visibility": ["model", "app"]},
+                       "openai/outputTemplate": URI}),
+    tool("start_task", "Opt in one task for local APR. For late review set baseline_missing true. "
+         "Use a unique request_id and reuse it for identical retries.", START),
+    tool("finish_task", "Record delivery for an opted-in task. Never rates it. "
+         "Use the same event_id on retry. Next call show_review.", FINISH),
+    tool("show_review", "Display the human review card for a finished task or reopen a saved review.",
+         obj({"task_id": TASK}), True, {"ui": {"resourceUri": URI, "visibility": ["model", "app"]},
+                                       "openai/outputTemplate": URI}),
+    tool("submit_review", "Only the reviewer can save or skip via the card.", SUBMIT,
+         meta={"ui": {"visibility": ["app"]}, "openai/widgetAccessible": True}),
+]
+SCHEMAS = {t["name"]: t["inputSchema"] for t in TOOLS}
+
+
+def response(text, data=None, meta=None, error=False):
+    result = {"content": [{"type": "text", "text": text}], "isError": error}
+    if data is not None:
+        result["structuredContent"] = data
+    if meta is not None:
+        result["_meta"] = meta
+    return result
+
+
+def summary(card):
+    return {field: card[field] for field in ("task_id", "status", "revision")}
+
+
+def open_backend(mode):
+    if mode == "standalone":
+        from storage import open_standalone
+        return open_standalone()
+    if mode != "native":
+        raise ValueError("Unknown mode")
+    base = Path(os.environ.get("APR_INLINE_HOME", Path.home() / ".apr-inline")).expanduser()
+    if not base.is_absolute() or base.is_symlink():
+        raise ValueError("Invalid APR home")
+    directory = base / mode
+    if directory.is_symlink():
+        raise ValueError("Invalid store directory")
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    from native import Native
+    backend = Native(directory)
+    backend.measurements = Measurements(directory)
+    return backend
+
+
+class App:
+    def __init__(self, mode="standalone"):
+        if mode not in ("native", "standalone"):
+            raise ValueError("Unknown backend")
+        self.mode = mode
+        self.backend = None
+        self.tickets = {}
+        self.inline = False
+        self.client = ""
+
+    def show(self, task_id):
+        card = self.backend.get(task_id)
+        if not card or card["status"] == "in_progress":
+            return response("Finish the task before opening its review.", error=True)
+        task_id = card["task_id"]
+        if not self.inline:
+            return response("Open ~/.local/share/apr-plugin/bundle/review for APR task "
+                            + task_id, summary(card))
+        fields = ("title", "goal", "success_criteria", "runtime", "baseline_missing", "baseline_source",
+                  "result", "run_details", "review")
+        view = {**summary(card), **{k: card.get(k) for k in fields}, "mode": self.mode}
+        store = getattr(self.backend, "measurements", None)
+        if store:
+            view["telemetry"] = store.read(task_id)
+        ticket = ""
+        if not card.get("review"):
+            now = time.monotonic()
+            self.tickets = {k:v for k,v in self.tickets.items() if v[2] > now}
+            if len(self.tickets) >= 128:
+                self.tickets.pop(next(iter(self.tickets)))
+            ticket = secrets.token_urlsafe(32)
+            self.tickets[ticket] = (task_id, card["revision"], now + 3600)
+        return response("APR review ready.", summary(card), {"card": view, "ticket": ticket})
+
+    def submit(self, ticket, submission):
+        grant = self.tickets.get(ticket)
+        if not grant or grant[2] <= time.monotonic():
+            return response("Review expired. Reopen this task to check its current state.", error=True)
+        task_id, revision, _ = grant
+        current = self.backend.get(task_id)
+        if (current.get("review") or current["revision"] != revision or
+                submission.get("revision", revision) != revision):
+            return response("This task changed. Reopen the review before saving.", error=True)
+        skip = submission.get("skip") is True
+        if not skip:
+            if (submission["goal_met"] == "no") != bool(submission.get("failure_reasons")):
+                return response("Choose a reason only when the goal was missed.", error=True)
+            if self.mode == "native" and set(submission["ratings"]) != set(SCORES):
+                return response("OmniMarket requires all four ratings.", error=True)
+        self.tickets.pop(ticket)
+        if self.mode == "standalone":
+            saved = self.backend.submit(task_id, submission, expected_revision=revision)
+        else:
+            saved = self.backend.submit(task_id, submission)
+        if not skip and not saved.get("review"):
+            return response("Save unconfirmed. Reopen this task.", error=True)
+        return response("Review skipped." if skip else "Review saved locally.",
+                        {**summary(saved), "action": "skipped" if skip else "saved"})
+
+    def deliver(self, args, meta, turns):
+        store = getattr(self.backend, "measurements", None)
+        stats = {}
+        if store and turns and self.backend.get(args["task_id"])["status"] == "in_progress":
+            stats = measure(self.client, meta, turns)
+        saved = self.backend.finish(args)
+        if stats:
+            store.record(saved["task_id"], stats)
+        return saved
+
+    def review_task(self, args, meta):
+        start = {k: v for k, v in args.items() if k in START["properties"]}
+        start.update(baseline_missing=True, baseline_source="agent-reported")
+        if "runtime" not in start:
+            start["runtime"] = "Claude Desktop" if os.environ.get("APR_DESKTOP") == "claude" else {"codex-mcp-client": "Codex", "claude-ai": "Claude Desktop",
+                                "claude-code": "Claude Code"}.get(self.client, "MCP")
+        task = self.backend.start(start)
+        finish = {k: args[k] for k in ("result", "interrupted", "run_details") if k in args}
+        finish.update(task_id=task["task_id"], event_id=args["request_id"])
+        self.deliver(finish, meta, args.get("completed_turns", 1))
+        return self.show(task["task_id"])
+
+    def call(self, name, args, meta=None):
+        if name not in SCHEMAS:
+            return response("Unknown APR tool.", error=True)
+        try:
+            validate(SCHEMAS[name], args)
+        except (ValueError, TypeError, OverflowError):
+            return response("Invalid APR input. Check required fields and rating values.", error=True)
+        try:
+            if self.backend is None:
+                self.backend = open_backend(self.mode)
+            if name == "review_task":
+                return self.review_task(args, meta or {})
+            if name == "show_review":
+                return self.show(**args)
+            if name == "submit_review":
+                return self.submit(**args)
+            if name == "start_task":
+                data = summary(self.backend.start(args))
+            else:
+                finish = dict(args)
+                turns = finish.pop("completed_turns", 0)
+                data = summary(self.deliver(finish, meta or {}, turns))
+            return response(json.dumps(data), data)
+        except Exception as exc:
+            # Never return arbitrary exception text containing task evidence or storage paths.
+            print("APR:", name, type(exc).__name__, file=sys.stderr, flush=True)
+            return response("APR could not complete that operation. Check the task ID, input, "
+                            "and local store. Reopen the task before retrying a save.", error=True)
+
+    def handle(self, method, params):
+        if method == "initialize":
+            version = params.get("protocolVersion")
+            # Current Codex Desktop shares its stdio client with CLI and does not
+            # advertise the extension. Other hosts must explicitly negotiate Apps.
+            caps = params.get("capabilities", {})
+            extensions = caps.get("extensions", {}) if isinstance(caps, dict) else {}
+            info = params.get("clientInfo", {})
+            self.client = info.get("name", "") if isinstance(info, dict) else ""
+            self.inline = ((isinstance(info, dict) and info.get("name") == "codex-mcp-client")
+                           or (isinstance(extensions, dict) and
+                               "io.modelcontextprotocol/ui" in extensions))
+            self.tickets.clear()
+            return dict(protocolVersion=version if version in VERSIONS else VERSIONS[0],
+                        capabilities={"tools": {}, "resources": {}},
+                        serverInfo={"name": "apr", "title": "APR", "version": VERSION},
+                        instructions="When explicitly asked to rate this task, call review_task once. "
+                        "Use show_review for a prior card. Only the person rates the work. "
+                        "Do not repeat fallback instructions unless the card is unavailable.")
+        if method == "ping":
+            return {}
+        if method == "tools/list":
+            if not self.inline:
+                return {"tools": [{k:v for k,v in t.items() if k != "_meta"}
+                                  for t in TOOLS if t["name"] != "submit_review"]}
+            return {"tools": TOOLS}
+        if method == "resources/list":
+            return {"resources": [RESOURCE]}
+        if method == "resources/templates/list":
+            return {"resourceTemplates": []}
+        if method == "resources/read":
+            # Existing conversations can still request the first card URI.
+            if params.get("uri") not in (URI, "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+                raise ValueError
+            ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
+            return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},
+                                  "text": (ROOT / "review.html").read_text(encoding="utf-8")}]}
+        if method == "tools/call":
+            meta = params.get("_meta")
+            return self.call(params["name"], params.get("arguments", {}), meta if isinstance(meta, dict) else {})
+        raise NotImplementedError
+
+
+def main():
+    os.umask(0o077)
+    app = App(os.environ.get("APR_INLINE_BACKEND", "standalone"))
+    for raw in sys.stdin.buffer:
+        reply = {"jsonrpc": "2.0", "id": None}
+        try:
+            msg = json.loads(raw)
+            if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+                raise ValueError
+            if "id" not in msg or "method" not in msg:
+                continue
+            if type(msg["id"]) not in (int, str):
+                raise ValueError
+            reply["id"] = msg["id"]
+            params = msg.get("params", {})
+            if not isinstance(params, dict):
+                raise ValueError
+            reply["result"] = app.handle(msg["method"], params)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            reply["error"] = dict(code=-32700, message="Parse error")
+        except NotImplementedError:
+            reply["error"] = dict(code=-32601, message="Unknown method")
+        except (KeyError, TypeError, ValueError, RecursionError):
+            reply["error"] = dict(code=-32602, message="Invalid request or parameters")
+        except Exception:
+            reply["error"] = dict(code=-32603, message="Local APR error")
+        print(json.dumps(reply, allow_nan=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

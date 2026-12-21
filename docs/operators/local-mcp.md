@@ -1,4 +1,9 @@
-# Local MCP operator guide
+# Legacy local MCP operator guide
+
+For a new installation or upgrade use the [APR plugin](../../README.md#local-mcp-setup).
+This page covers the earlier browser service and existing review links.
+To register that service explicitly from a permanent checkout, run
+`python3 install_legacy.py codex` or `python3 install_legacy.py claude-code`.
 
 Per-user loopback review flow: the stdio MCP server (`mcp_server.py`) is a thin
 bridge. One detached local service (`local_service.py`) owns the SQLite store

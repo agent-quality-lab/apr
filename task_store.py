@@ -143,13 +143,16 @@ class TaskStore:
                  "source": "runtime-observed", "data": data}
         return self._append_event(task_id, event, "inspector")
 
-    def _append_event(self, task_id, event, operation):
+    def _append_event(self, task_id, event, operation, expected_revision=None):
         event_id, kind, source, data = (event[k] for k in ("event_id", "kind", "source", "data"))
         payload = _dumps({**event, "operation": operation})
         def run():
             task = self._load(task_id)
             if task is None:
                 raise ValidationError("task not found")
+            if expected_revision is not None and (
+                    task["revision"] != expected_revision or task.get("review") is not None):
+                raise ValidationError("Review state changed")
             existing = self.db.execute("SELECT payload_json FROM task_events WHERE task_id=? AND event_id=?",
                                        (task_id, event_id)).fetchone()
             if existing:
@@ -221,12 +224,18 @@ class TaskStore:
             return self._result(task)
         return self._with_transaction(run)
 
-    def get_task(self, task_id):
+    def has_task(self, task_id):
+        _validate_task_id(task_id)
+        with self.store._lock:
+            return self.db.execute("SELECT 1 FROM task_records WHERE task_id=?", (task_id,)).fetchone() is not None
+
+    def get_task(self, task_id, *, collect_resources=True):
         _validate_task_id(task_id)
         with self.store._lock:
             task = self._load(task_id)
         if task:
-            self._include_desktop_resources(task)
+            if collect_resources:
+                self._include_desktop_resources(task)
             return self._result(task)
         return None
 
@@ -252,7 +261,7 @@ class TaskStore:
             items = [self._list_summary(json.loads(row[0])) for row in rows]
             return [item for item in items if status is None or item["status"] == status]
 
-    def save_review(self, task_id, payload):
+    def save_review(self, task_id, payload, *, collect_resources=True):
         _validate_task_id(task_id)
         def run():
             task = self._load(task_id)
@@ -270,7 +279,8 @@ class TaskStore:
                 raise ValidationError("human review is already saved and cannot be overwritten")
             now = _now()
             review = {**data, "recorded_at": now}
-            self._include_desktop_resources(task)
+            if collect_resources:
+                self._include_desktop_resources(task)
             task["reviewed_evidence_count"] = len(task["evidence"])
             self.db.execute("INSERT INTO task_reviews VALUES(?,?,?)", (task_id, _dumps(review), now))
             task["review"] = review

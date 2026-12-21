@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APR · Review this task</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#122039,#ecf2ff);--muted:light-dark(#51617a,#afbed5);--paper:light-dark(white,#141b28);--line:light-dark(#dbe3ef,#344056);--tone:light-dark(#f5f8fc,#1d2738);--blue:light-dark(#1e58cc,#8cbcff);--tint:light-dark(#eaf2ff,#1e365b);--error:light-dark(#b42318,#ffb2a4);font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}
+*{box-sizing:border-box}body,h1,h2,p,fieldset{margin:0}body{padding:2px}main{background:var(--paper);border:1px solid var(--line);border-radius:18px;max-width:760px;margin:0;container-type:inline-size;overflow-wrap:anywhere}
+section,form,footer,header{padding:16px clamp(16px,4vw,28px)}
+header,footer,.row,.choices,.stars,.brand,.meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}header{font-size:13px;border-bottom:1px solid var(--line)}
+.brand{font-weight:650;letter-spacing:-.2px}.brand svg{color:var(--blue)}
+.meta,small,.muted{color:var(--muted);font-size:13px}small{font-weight:450}
+h1{font-size:clamp(20px,4vw,25px);font-weight:650;line-height:1.25;letter-spacing:-.65px;margin-bottom:7px}
+h2{font-size:18px;line-height:1.35;letter-spacing:-.4px}
+#facts{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:19px 0 8px}
+#facts p{white-space:pre-wrap;font-size:14px}
+#facts b{color:var(--muted);display:block;font-size:12px;letter-spacing:.025em;margin-bottom:4px}
+#facts div+div{padding-left:20px;border-left:1px solid var(--line)}
+#showDetails{color:var(--blue);padding:0;text-align:left}
+ul{padding-left:19px;margin:5px 0 10px}#more p{margin:5px 0}
+form{border-top:1px solid var(--line);padding-top:12px;padding-bottom:10px}
+fieldset{padding:0;min-width:0;border:0}.row{min-height:57px;font-size:15px;font-weight:600}
+button,input{font:inherit;cursor:pointer}button{font-size:14px;font-weight:560;min-height:44px;border:0;background:transparent;color:var(--muted);padding:0 8px;border-radius:9px}
+button:hover{background:var(--tone)}button:disabled{opacity:.55;cursor:wait}
+:focus-visible,label:has(input:focus-visible){outline:3px solid var(--blue);outline-offset:2px}
+.choices label,.stars label{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;position:relative;border-radius:9px;min-height:44px}
+.choices label{font-size:14px;min-width:86px;border:1px solid var(--line);gap:6px;padding:0 12px}
+.choices label:has(:checked){color:var(--blue);border-color:var(--blue);background:var(--tint)}
+.choices input,.stars input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%}
+.choices label:hover,.stars label:hover{background:var(--tint)}
+.stars{gap:0;flex-wrap:nowrap}.stars label{width:42px;color:var(--muted)}
+.stars svg{height:26px;width:26px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linejoin:round}
+.stars label:has(~ label :checked) svg,.stars label:has(:checked) svg{fill:var(--blue);color:var(--blue)}
+#why{padding:12px 14px;background:var(--tone);border-radius:10px;margin:8px 0;font-size:14px}
+#why label{display:inline-flex;align-items:center;gap:7px;margin-right:14px;min-height:40px}
+#why input{width:16px;height:16px;margin:0;accent-color:var(--blue)}
+#metrics .row{min-height:48px}
+#metrics small{margin-left:7px}
+#clear{font-size:13px;color:var(--blue);padding:0}
+footer{border-top:1px solid var(--line);padding-top:14px;padding-bottom:14px}
+.primary{background:#215ed7;color:white;padding:0 20px}.primary:hover{background:#164bb7}
+#error{color:var(--error);font-size:14px;padding:0 20px 14px}#done{background:var(--tone);border-radius:12px;margin:0 16px 16px}
+#done p{margin-top:6px}#done h2{display:flex;gap:8px;align-items:center}
+#detailsPage{padding-top:12px}#back{color:var(--blue);padding:0 10px 0 0;font-weight:650}#detailsTitle{margin:12px 0 2px}#detailsContext{margin-bottom:22px}#more h2{margin:22px 0 8px}#more ul{margin:10px 0 0;padding-left:21px}#more li{padding:3px 0}#more .note{color:var(--muted);font-size:13px;margin:6px 0}#more .detail-group{background:var(--tone);border-radius:12px;padding:4px 14px;margin:10px 0}#more .detail-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,2fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}#more .detail-row:last-child{border:0}#more .detail-label{color:var(--muted)}#more .detail-value{text-align:right;font-variant-numeric:tabular-nums}#more .detail-caption{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em;margin:14px 0 3px}
+[hidden]{display:none!important}
+@container(max-width:505px){#facts{grid-template-columns:1fr;gap:14px;margin-top:14px}#facts div+div{padding:0;border:0}.row{align-items:flex-start;flex-direction:column;padding:8px 0;gap:6px}.stars label{width:min(44px,16cqw)}.choices{width:100%}.choices label{flex:1}header{gap:5px}.brand{font-size:12px}#storage{font-size:12px}footer{padding-inline:12px}}
+@media(pointer:coarse){.stars label{width:min(44px,16cqw)}#why label{min-height:44px}}
+</style>
+<main>
+<header><span class="brand"><svg width="22" height="24" viewBox="0 0 24 26" aria-hidden="true"><path d="M12 1 23 7v12l-11 6-11-6V7z" fill="currentColor"/><path d="m6.5 13 3.8 3.8L17.8 9" stroke="white" stroke-width="2.3" fill="none"/></svg>Agent Performance Review</span><span id="storage" class="meta">Stored locally</span></header>
+<section id="loading" role="status">Opening review…</section>
+<div id="view" hidden>
+<div id="reviewPage">
+<section>
+<h1 id="title"></h1><p class="meta" id="byline"></p>
+<div id="facts"><div><b id="goalLabel">You asked for</b><p id="goal"></p></div><div><b>Agent reported</b><p id="result"></p></div></div>
+<button id="showDetails" type="button">Success criteria and run details →</button>
+</section>
+<form id="answers">
+<fieldset id="controls">
+<div class="row"><span id="goalQuestion">Did it meet your goal?</span><div class="choices" role="radiogroup" aria-labelledby="goalQuestion">
+<label><input type="radio" name="verdict" value="yes"><span aria-hidden="true">✓</span> Yes</label>
+<label><input type="radio" name="verdict" value="no"><span aria-hidden="true">✕</span> No</label>
+</div></div>
+<div id="why" role="group" aria-label="Reasons" hidden><p>What went wrong? Choose at least one.</p></div>
+<div id="overall"></div>
+<div id="metrics"></div>
+<button id="clear" type="button" hidden>Clear optional ratings</button>
+</fieldset>
+</form>
+<div id="error" hidden role="alert"></div>
+<footer id="actions"><button id="skip">Skip for now</button><button type="button" id="save" class="primary">Save review</button></footer>
+<section id="done" role="status" hidden><h2 tabindex="-1" id="headline"></h2><p id="receipt"></p></section>
+</div>
+<section id="detailsPage" hidden aria-labelledby="detailsTitle"><button id="back" type="button">← Back to review</button><h1 id="detailsTitle" tabindex="-1">Run details</h1><p id="detailsContext" class="meta"></p><div id="more"></div></section>
+</div>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const reasons={incomplete:'Incomplete',incorrect:'Incorrect',missed_brief:'Missed the brief',missing_tool:'Missing tool'};
+const metrics={run_overall:'Overall rating',quality:'Quality',speed:'Speed',resource_efficiency:'Use of time and tools'};
+let card,ticket,busy=false,origin='*',nextId=0;
+const pending=new Map();
+function post(body){parent.postMessage({jsonrpc:'2.0',...body},origin)}
+function rpc(method,params){
+  return new Promise((resolve,reject)=>{
+    const id=++nextId;
+    const timer=setTimeout(()=>{pending.delete(id);reject(new Error('No response. Reopen the task to check its status.'))},20000);
+    pending.set(id,{resolve,reject,timer});
+    post({id,method,params});
+  });
+}
+function context(ctx){
+  if(['dark','light'].includes(ctx?.theme))document.documentElement.style.colorScheme=ctx.theme;
+  const width=ctx?.containerDimensions?.width;
+  if(Number.isFinite(width)&&width>0)document.body.style.maxWidth=width+"px";
+}
+function resize(){post({method:'ui/notifications/size-changed',params:{height:Math.ceil(document.querySelector('main').getBoundingClientRect().height)+5}})}
+function node(tag,text){const item=document.createElement(tag);item.textContent=text;return item}
+function rating(key,optional=false){
+  const row=node('div',''),title=node('span',metrics[key]);row.className='row';
+  title.id='label-'+key;
+  if(optional)title.append(node('small','(optional)'));
+  row.append(title);
+  const stars=node('div','');stars.className='stars';stars.setAttribute('role','radiogroup');stars.setAttribute('aria-labelledby',title.id);
+  if(!optional)stars.setAttribute('aria-required','true');
+  for(let n=1;n<=5;n++){
+    const label=node('label',''),input=document.createElement('input');
+    input.type='radio';input.name=key;input.value=n;input.setAttribute('aria-label',metrics[key]+', '+n+' of 5 stars');
+    label.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 15 8.5 22 9.4 17 14.4 18.2 21.5 12 18.1 5.8 21.5 7 14.4 2 9.4 9 8.5Z"/></svg>';
+    label.append(input);stars.append(label);
+  }
+  row.append(stars);return row;
+}
+for(const [key,text] of Object.entries(reasons)){
+  const label=node('label',''),box=document.createElement('input');
+  box.type='checkbox';box.name='reason';box.value=key;label.append(box,text);el('why').append(label);
+}
+function finish(saved){
+  el('answers').hidden=el('actions').hidden=true;el('done').hidden=false;
+  el('headline').textContent=saved?'Review saved locally':'Skipped for now';
+  el('receipt').textContent=saved?[(saved.goal_met==='yes'?'Goal met':'Goal missed'),...(saved.failure_reasons||[]).map(r=>reasons[r]),...Object.entries(metrics).filter(([k])=>saved.ratings[k]).map(([k,label])=>label+' '+saved.ratings[k]+'/5')].join(' · '):'No rating was recorded. Ask to reopen this task whenever you’re ready.';
+  el('headline').focus();
+}
+function display(meta){
+  if(!meta?.card||card)return;
+  card=meta.card;ticket=meta.ticket;
+  const native=card.mode==='native', run=card.run_details||{};
+  el('loading').hidden=true;el('view').hidden=false;
+  el('title').textContent=card.title;el('detailsContext').textContent=card.title;
+  el('byline').textContent=[native?'OmniNode':'Standalone',card.runtime,run.model,card.status==='interrupted'?'Interrupted':'',card.baseline_missing?'Goal reconstructed after start':''].filter(Boolean).join(' · ');
+  el('goalLabel').textContent=card.baseline_source==='user-stated'&&!card.baseline_missing?'You asked for':'Task goal';
+  el('goal').textContent=card.goal;el('result').textContent=card.result||'No result provided';
+  el('more').append(node('h2','Success criteria'));
+  if(card.success_criteria?.length){
+    const source={
+      'agent-reported':card.baseline_missing?'The agent derived these criteria from your request after work began.':'The agent derived these criteria from your request.',
+      'user-stated':'You provided these criteria.',
+      'runtime-observed':'The host recorded these criteria.',
+      'imported':'These criteria came from an imported task.'
+    }[card.baseline_source] || (native?'OmniNode supplied these criteria. The author was not recorded on the card.':'');
+    if(source)el('more').append(node('small',source));
+    const list=node('ul','');for(const s of card.success_criteria)list.append(node('li',s));el('more').append(list);
+  }
+  else el('more').append(node('p','No success criteria were recorded.'));
+  el('more').append(node('h2','Execution'));
+  const group=(caption)=>{el('more').append(Object.assign(node('p',caption),{className:'detail-caption'}));const box=node('div','');box.className='detail-group';el('more').append(box);return box};
+  const row=(box,label,value)=>{const line=node('div',''),name=node('span',label),content=node('span',String(value));line.className='detail-row';name.className='detail-label';content.className='detail-value';line.append(name,content);box.append(line)};
+  const note=text=>{const p=node('p',text);p.className='note';el('more').append(p)};
+  const telemetry=card.telemetry;
+  if(telemetry){
+    const source={'codex':'Codex','claude-code':'Claude Code','mcp':'MCP'}[telemetry.source]||telemetry.source;
+    const scope={task:'Completed task turns',turn:'Previous completed turn',review:'Review session'}[telemetry.scope]||'Recorded scope';
+    const fields={turns:'Turns',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',duration_ms:'Duration',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
+    const values={...telemetry};
+    if(!Number.isFinite(values.total_tokens)&&telemetry.source==='claude-code'&&['input_tokens','output_tokens','cached_input_tokens','cache_creation_tokens'].every(k=>Number.isFinite(values[k])))values.total_tokens=values.input_tokens+values.output_tokens+values.cached_input_tokens+values.cache_creation_tokens;
+    const hasData=Object.keys(fields).some(k=>Number.isFinite(values[k]))||telemetry.models?.length||telemetry.tools?.length||telemetry.effort;
+    if(hasData){
+      const measured=group(['Measured',source,scope].filter(Boolean).join(' · '));
+      if(telemetry.models?.length)row(measured,'Model',telemetry.models.join(', '));
+      if(telemetry.effort)row(measured,'Effort',telemetry.effort);
+      if(telemetry.tools?.length)row(measured,'Tools',telemetry.tools.join(', '));
+      for(const [key,label] of Object.entries(fields))if(Number.isFinite(values[key])){
+        let value=values[key].toLocaleString();
+        if(key==='duration_ms'){const seconds=values[key]/1000;value=seconds<60?`${Number(seconds.toFixed(1))} s`:`${Math.floor(seconds/60)} min ${Number((seconds%60).toFixed(1))} s`}
+        row(measured,label,value);
+      }
+    }
+    if(!['input_tokens','output_tokens','total_tokens'].some(key=>Number.isFinite(values[key])))note([telemetry.host,'Token and usage data were not provided for this scope.'].filter(Boolean).join(' · '));
+    else if(!Number.isFinite(values.tool_calls))note('Tool call count was not provided for this scope.');
+  }else note('The host did not provide task measurements. Token and tool call counts are unavailable.');
+  const reportedTools=(run.tools||[]).filter(name=>!telemetry?.tools?.includes(name));
+  const reportedModel=run.model&&!telemetry?.models?.includes(run.model);
+  if(reportedModel||reportedTools.length||run.resources?.length){
+    const reported=group('Reported by the agent');
+    if(reportedModel)row(reported,'Model',run.model);
+    if(reportedTools.length)row(reported,'Tools',reportedTools.join(', '));
+    for(const r of run.resources||[])row(reported,r.name.replaceAll('_',' '),r.value.toLocaleString()+' '+(r.unit||''));
+  }
+  if(card.review){finish(card.review);return}
+  el('overall').append(rating('run_overall'));
+  for(const key of ['quality','speed'])el('metrics').append(rating(key,!native));
+  if(native){
+    el('metrics').append(rating('resource_efficiency'),node('small','Consider whether the agent repeated work or used unnecessary tools.'));
+  }
+}
+el('showDetails').onclick=()=>{el('reviewPage').hidden=true;el('detailsPage').hidden=false;el('detailsTitle').focus();resize()};
+el('back').onclick=()=>{el('detailsPage').hidden=true;el('reviewPage').hidden=false;el('showDetails').focus();resize()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!el('detailsPage').hidden){e.preventDefault();el('back').click()}});
+function problem(message){el('error').textContent=message;el('error').hidden=false}
+el('answers').onchange=()=>{
+  el('why').hidden=new FormData(el('answers')).get('verdict')!=='no';
+  el('clear').hidden=card.mode==='native'||!el('metrics').querySelector('input:checked');
+  el('error').hidden=true;
+};
+el('clear').onclick=()=>{
+  for(const x of el('metrics').querySelectorAll('input'))x.checked=false;
+  el('clear').hidden=true;
+  el('metrics').querySelector('input').focus();
+};
+el('answers').onsubmit=e=>e.preventDefault();
+el('save').onclick=e=>{
+  e.preventDefault();
+  const data=new FormData(el('answers')),goal_met=data.get('verdict');
+  if(!goal_met)return problem('Choose Yes or No.');
+  const failure_reasons=goal_met==='no'?data.getAll('reason'):[];
+  if(goal_met==='no'&&!failure_reasons.length)return problem('Choose what went wrong.');
+  const ratings={};
+  for(const k in metrics){
+    if(data.has(k))ratings[k]=Number(data.get(k));
+    else if(k==='run_overall'||card.mode==='native'){
+      return problem('Choose a score for '+metrics[k].toLowerCase()+'.');
+    }
+  }
+  submit({goal_met,failure_reasons,ratings,revision:card.revision});
+};
+el('skip').onclick=()=>submit({skip:true});
+async function submit(submission){
+  if(busy||!ticket)return;
+  busy=true;el('controls').disabled=el('skip').disabled=el('save').disabled=true;
+  el('error').hidden=true;
+  try{
+    const args={ticket,submission};
+    const reply=legacy?await window.openai.callTool('submit_review',args):await rpc('tools/call',{name:'submit_review',arguments:args});
+    const status=reply?.structuredContent;
+    if(reply?.isError||status?.task_id!==card.task_id||status?.action!==(submission.skip?'skipped':'saved'))
+      throw new Error(reply?.isError?reply.content?.[0]?.text:'Save unconfirmed. Reopen this task to check its status.');
+    ticket=null;finish(submission.skip?null:submission);
+  }catch(e){problem(e.message||'Could not confirm the save. Reopen this review.')}
+  finally{busy=false;el('controls').disabled=el('skip').disabled=el('save').disabled=false}
+}
+let legacy=false;
+window.addEventListener('message',e=>{
+  const msg=e.data;
+  if(e.source!==parent||parent===window||msg?.jsonrpc!=='2.0'||(origin!=='*'&&e.origin!==origin))return;
+  if(msg.method==='ui/notifications/tool-result')display(msg.params?._meta);
+  if(msg.method==='ui/notifications/host-context-changed')context(msg.params);
+  if(msg.method==='ui/resource-teardown'){post({id:msg.id,result:{}});return}
+  const req=pending.get(msg.id);
+  if(!req||msg.method)return;
+  if(e.origin!=='null')origin=e.origin;
+  pending.delete(msg.id);clearTimeout(req.timer);
+  if(msg.error)req.reject(new Error('Host declined the request. Reopen this review.'));
+  else req.resolve(msg.result);
+});
+function legacyData(){
+  if(!card&&window.openai?.toolResponseMetadata?.card&&window.openai?.callTool){
+    legacy=true;display(window.openai.toolResponseMetadata);
+  }
+}
+window.addEventListener('openai:set_globals',legacyData);
+if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.2.1'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
+  context(h?.hostContext);
+  post({method:'ui/notifications/initialized',params:{}});
+  new ResizeObserver(resize).observe(document.querySelector('main'));resize();
+}).catch(legacyData);
+setTimeout(legacyData,900);
+setTimeout(()=>{if(!card)el('loading').textContent='This host did not provide a review card. Open the task with the local APR launcher.'},5000);
+</script></html>

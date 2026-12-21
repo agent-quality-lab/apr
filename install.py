@@ -1,96 +1,200 @@
 #!/usr/bin/env python3
-"""Register this APR checkout and its review skill in a local coding agent."""
-
+"""Install or upgrade the private APR plugin from a trusted public checkout."""
 import argparse
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
-NAME = "agent-performance-review"
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from claude_plugin_install import install_code
+from codex_plugin_install import install_codex
+from install_claude import install_desktop
+
+INSTALLERS = {"codex": install_codex, "claude-code": install_code, "claude-desktop": install_desktop}
+CORE = ("review_schema.py", "review_store.py", "task_schema.py", "task_store.py",
+        "desktop_resources.py", "inspector_schema.py", "codex_context.py")
+PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
+          "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
+          "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
+          "usage.py", "telemetry.py")
 
 
-def register_mcp(host, cli, launch):
-    command = [cli, "mcp"]
-    get = [*command, "get", NAME]
-    if host == "codex":
-        get.append("--json")
-    current = subprocess.run(get, capture_output=True, text=True, timeout=30)
-    if current.returncode == 0:
-        if host == "codex":
-            config = json.loads(current.stdout)
-            transport = config["transport"]
-            matches = (
-                config["enabled"]
-                and transport["type"] == "stdio"
-                and transport["command"] == launch[0]
-                and transport["args"] == launch[1:]
-            )
-        else:
-            lines = current.stdout.splitlines()
-            matches = all(line in lines for line in (
-                "  Scope: User config (available in all your projects)",
-                "  Type: stdio",
-                f"  Command: {launch[0]}",
-                f"  Args: {' '.join(launch[1:])}",
-            ))
-        if matches:
-            print(f"APR is already registered in {host}.", flush=True)
-            return
-        raise ValueError(f"{host} already has a different {NAME} entry. "
-                         "Inspect it before replacing it.")
+def copy(source, target):
+    if not source.is_file() or source.resolve() != source:
+        raise ValueError(f"Unexpected source file {source}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
 
-    # A config or CLI error must not be mistaken for a missing entry.
-    if "No MCP server named" not in current.stderr + current.stdout:
-        raise ValueError((current.stderr or current.stdout).strip()
-                         or f"Could not read {host} MCP configuration.")
-    add = [*command, "add"]
-    if host == "claude-code":
-        add.extend(("--scope", "user", "--transport", "stdio"))
-    subprocess.run([*add, NAME, "--", *launch], check=True, timeout=30)
+
+def inventory(path):
+    files = {}
+    for item in sorted(path.rglob("*")):
+        if item.is_symlink():
+            raise ValueError("Symlink in installed bundle")
+        if item.is_file() and item != path / ".apr-bundle.json":
+            files[str(item.relative_to(path))] = hashlib.sha256(item.read_bytes()).hexdigest()
+    return files
+
+
+def assemble(stage):
+    # Only include source files. Never copy a checkout's databases, credentials,
+    # hooks, generated output, private settings or unrelated working files.
+    for item in PLUGIN:
+        copy(ROOT / "plugin" / item, stage / "plugin" / item)
+    for item in CORE:
+        copy(ROOT / item, stage / "plugin/apr_core" / item)
+    copy(ROOT / "LICENSE", stage / "plugin/LICENSE")
+    copy(ROOT / "local_review.py", stage / "local_review.py")
+    copy(ROOT / "packaging/codex.json", stage / ".agents/plugins/marketplace.json")
+    copy(ROOT / "packaging/claude.json", stage / ".claude-plugin/marketplace.json")
+    for file in ("mcp.json", ".mcp.json"):
+        path = stage / "plugin" / file
+        config = json.loads(path.read_text())
+        config["mcpServers"]["apr_inline"]["command"] = sys.executable
+        path.write_text(json.dumps(config, indent=2) + "\n")
+    launcher = stage / "review"
+    launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) +
+                        ' -I -B "$(dirname "$0")/local_review.py" "$@"\n')
+    launcher.chmod(0o700)
+    (stage / ".apr-bundle.json").write_text(json.dumps(inventory(stage), sort_keys=True))
+
+
+def check_server(plugin):
+    """Check an actual stdio round trip without opening an existing database."""
+    requests = [("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "apr-check"},
+                  "capabilities": {"extensions": {"io.modelcontextprotocol/ui": {}}}}),
+                ("tools/list", {}), ("resources/list", {}),
+                ("tools/call", {"name": "review_task", "arguments": {
+                    "request_id": "install-check", "category": "other", "title": "Sample",
+                    "goal": "Check setup", "success_criteria": ["Card returned"],
+                    "result": "Server responded", "completed_turns": 0}})]
+    lines = "".join(json.dumps(dict(jsonrpc="2.0", id=n, method=m, params=p)) + "\n"
+                    for n, (m, p) in enumerate(requests))
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, APR_INLINE_HOME=tmp, APR_INLINE_BACKEND="standalone", APR_TELEMETRY="0")
+        reply = subprocess.run([sys.executable, "-I", "-B", str(plugin/"server.py")],
+                               input=lines, env=env, capture_output=True, text=True,
+                               timeout=20, check=True)
+    results = [json.loads(line)["result"] for line in reply.stdout.splitlines()]
+    tools = {tool["name"]: tool for tool in results[1]["tools"]}
+    if (tools["review_task"]["_meta"]["ui"]["resourceUri"] != results[2]["resources"][0]["uri"]
+            or results[3].get("isError") or results[3]["_meta"]["card"]["status"] != "awaiting_review"):
+        raise ValueError("APR server self-check failed")
+
+
+def configure(base, args):
+    path = base / "preferences.json"
+    if path.is_symlink():
+        raise ValueError("Unexpected preferences symlink")
+    prefs = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(prefs, dict):
+        raise ValueError("Invalid APR preferences")
+    if args.telemetry is not None:
+        prefs["telemetry"] = args.telemetry
+    if args.data_dir:
+        location = Path(args.data_dir).expanduser()
+        if not location.is_absolute() or location.is_symlink() or not (location/"reviews.db").is_file():
+            raise ValueError("--data-dir must point to an existing absolute APR directory containing reviews.db")
+        prefs["data_dir"] = str(location)
+    return prefs
+
+
+def install(args):
+    base = Path.home() / ".local/share/apr-plugin"
+    if base.is_symlink():
+        raise ValueError("Unexpected APR installation symlink")
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if base.stat().st_mode & 0o077:
+        raise ValueError("APR installation directory must be private")
+    lock = os.open(base / "install.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        bundle = base / "bundle"
+        if bundle.is_symlink() or (bundle.exists() and (
+                not (bundle/".apr-bundle.json").is_file() or
+                inventory(bundle) != json.loads((bundle/".apr-bundle.json").read_text()))):
+            raise ValueError("Existing bundle is unmanaged or changed. Inspect it before upgrading.")
+        prefs = configure(base, args)
+        with tempfile.TemporaryDirectory(dir=base) as tmp:
+            stage = Path(tmp) / "new"
+            assemble(stage)
+            check_server(stage / "plugin")
+            same = bundle.exists() and inventory(bundle) == inventory(stage)
+            if bundle.exists() and not same:
+                def version(directory):
+                    return json.loads((directory / "plugin/plugin.json").read_text())["version"]
+                if version(bundle) == version(stage):
+                    raise ValueError("Build or Python path changed for the same APR version. "
+                                     "Use the original interpreter and the published checkout.")
+            f = Path(tmp) / "preferences.json"
+            f.write_text(json.dumps(prefs) + "\n")
+            # Activate the checked bundle and preferences before registering any host.
+            # Keep the previous build outside the staging directory until activation succeeds.
+            previous = base / ".previous"
+            if previous.exists() or previous.is_symlink():
+                raise ValueError("Interrupted installation. Inspect the .previous directory before retrying.")
+            if not same and bundle.exists():
+                bundle.rename(previous)
+            try:
+                if not same:
+                    stage.rename(bundle)
+                f.replace(base / "preferences.json")
+            except BaseException:
+                if not same and bundle.exists():
+                    bundle.rename(stage)
+                if previous.exists():
+                    previous.rename(bundle)
+                raise
+            if previous.exists():
+                shutil.rmtree(previous)
+
+        # Each CLI commits its own settings. Never roll the shared bundle back
+        # underneath a successful registration if another host fails.
+        completed = []
+        for host in dict.fromkeys(args.hosts):
+            try:
+                status = INSTALLERS[host](bundle)
+            except Exception as exc:
+                done = ", ".join(completed) or "none"
+                raise RuntimeError(f"{host} registration failed. Completed hosts: {done}. "
+                                   f"The verified bundle and preferences remain installed. "
+                                   f"Resolve the error and rerun the installer. {exc}") from exc
+            completed.append(host)
+            print(host, status)
+    finally:
+        os.close(lock)
+    print("APR local server verified. Reviews and old links remain in place.")
+    print("Local measurements:", "enabled" if prefs.get("telemetry") else "off")
+    print("Start a new session. Fully restart Claude Desktop if updated. Say “Rate this task”.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", choices=("codex", "claude-code"))
-    host = parser.parse_args().host
-    if os.name != "posix" or sys.version_info < (3, 11):
-        parser.error("APR requires a Unix-like system and Python 3.11 or newer.")
-    cli_name = "codex" if host == "codex" else "claude"
-    cli = shutil.which(cli_name)
-    if cli is None:
-        parser.error(f"Install {cli_name} and make it available on PATH first.")
-
-    home = Path.home()
-    if host == "codex":
-        skills = home / ".agents" / "skills"
-    else:
-        config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-        skills = config_dir.expanduser() / "skills"
-    source = ROOT / "skill" / NAME
-    target = skills / NAME
-
+    parser.add_argument("hosts", nargs="+", choices=tuple(INSTALLERS))
+    parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=None,
+                        help="Opt in or out of local usage measurement on requested reviews")
+    parser.add_argument("--data-dir", help="Select a previously customized public APR database directory")
+    args = parser.parse_args()
+    if sys.version_info < (3, 11) or sys.platform not in ("darwin", "linux"):
+        parser.error("Use Python 3.11+ on macOS or Linux")
+    if "claude-desktop" in args.hosts and sys.platform != "darwin":
+        parser.error("Claude Desktop registration is supported on macOS")
+    for host, cli in (("codex", "codex"), ("claude-code", "claude")):
+        if host in args.hosts and not shutil.which(cli):
+            parser.error(f"Install {cli} on your PATH first")
+    os.umask(0o077)
     try:
-        if target.is_symlink():
-            raise ValueError(f"An existing skill uses a symlink at {target}. Inspect it first.")
-        if target.exists():
-            if not all((target / file.relative_to(source)).is_file()
-                       and (target / file.relative_to(source)).read_bytes() == file.read_bytes()
-                       for file in source.rglob("*") if file.is_file()):
-                raise ValueError(f"A different skill exists at {target}. Back it up before retrying.")
-
-        launch = [sys.executable, "-I", str(ROOT / "mcp_server.py")]
-        register_mcp(host, cli, launch)
-        if not target.exists():
-            shutil.copytree(source, target)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        parser.exit(1, f"APR setup could not finish. {error}\n")
-
-    print(f"APR is ready in {host}. Start a new session and say “Review this task” "
-          "with your next request.")
+        install(args)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"APR installation could not finish. {exc}\n")
 
 
 if __name__ == "__main__":

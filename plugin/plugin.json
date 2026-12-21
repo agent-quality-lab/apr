@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "apr-inline",
+  "version": "0.2.1",
+  "description": "Rate a task in chat and see its run details. Reviews stay local.",
+  "author": {"name": "Agent Performance Review"},
+  "extensions": {"com.openai": {
+    "requires_local_executor": true,
+    "interface": {
+      "displayName": "APR",
+      "shortDescription": "Review the result of an agent task",
+      "longDescription": "Compare a goal with the delivered result and save your own rating locally.",
+      "developerName": "Agent Performance Review",
+      "category": "Productivity",
+      "capabilities": ["Interactive"],
+      "defaultPrompt": "Rate this task."
+    }
+  }}
+}
