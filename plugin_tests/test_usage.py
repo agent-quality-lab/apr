@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from usage import collect
 
@@ -68,8 +68,7 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(got['total_tokens'], 10)
         self.assertEqual(got['duration_ms'], 2000)
 
-    def test_elapsed_selected_turns_include_idle_for_both_sources(self):
-        now = datetime(2026, 1, 1, 0, 0, 20, tzinfo=timezone.utc)
+    def test_task_span_includes_only_gaps_between_selected_turns(self):
         def ts(n):
             return '2026-01-01T00:00:%02dZ' % n
         for source in ('codex', 'claude-code'):
@@ -85,20 +84,59 @@ class UsageTest(unittest.TestCase):
                     return {'timestamp': ts(n), 'type': 'assistant', 'message': {'id': str(n), 'stop_reason': 'end_turn'}}
             rows = [start(0), end(2, 0), start(10), end(12, 10), start(15)]
             path = self.write(rows)
-            got = collect(path, source, 2, require_open=True, invoked_at=now)
-            self.assertEqual(got['elapsed_ms'], 20000)
+            got = collect(path, source, 2, require_open=True)
+            self.assertEqual(got['completion_ms'], 12000)
             self.assertEqual(got['duration_ms'], 4000)
-            self.assertEqual(collect(path, source, 1, require_open=True, invoked_at=now)['elapsed_ms'], 10000)
+            self.assertEqual(collect(path, source, 1, require_open=True)['completion_ms'], 2000)
             self.assertNotIn('2026-', str(got))
+            for delay in (ts(13), '2026-01-03T01:00:00Z', None):
+                rows[-1]['timestamp'] = delay
+                self.assertEqual(collect(self.write(rows), source, 2, require_open=True), got)
             for bad in (None, 'not-a-time', ts(9), '2026-01-01T00:00:15'):
                 broken = [dict(row) for row in rows]
-                broken[-1]['timestamp'] = bad
-                self.assertNotIn('elapsed_ms', collect(self.write(broken), source, 2, require_open=True, invoked_at=now))
-            self.assertNotIn('elapsed_ms', collect(path, source, 2, require_open=True,
-                                                   invoked_at=datetime(2026, 1, 1, 0, 0, 14, tzinfo=timezone.utc)))
-            broken = [dict(row) for row in rows]
-            broken[1]['timestamp'] = ts(11)
-            self.assertNotIn('elapsed_ms', collect(self.write(broken), source, 2, require_open=True, invoked_at=now))
+                broken[3]['timestamp'] = bad
+                self.assertNotIn('completion_ms', collect(self.write(broken), source, 2))
+            rows[1]['timestamp'] = ts(11)
+            self.assertNotIn('completion_ms', collect(self.write(rows), source, 2))
+
+    def test_codex_final_answer_boundaries_ignore_review_delay(self):
+        base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        def event(kind, ms, **fields):
+            return dict(timestamp=(base + timedelta(milliseconds=ms)).isoformat(),
+                        type='event_msg', payload=dict(type=kind, turn_id='a', **fields))
+        def item(kind, start, end, phase=None):
+            epoch = int(base.timestamp()) * 1000
+            return event('item_completed', end, item=dict(type=kind, phase=phase),
+                         started_at_ms=epoch+start, completed_at_ms=epoch+end)
+        rows = [event('task_started', 0), item('UserMessage', 135, 135),
+                item('AgentMessage', 1500, 2300, 'commentary'),
+                item('UserMessage', 5000, 5000),
+                item('AgentMessage', 47068, 62159, 'final_answer'),
+                event('task_complete', 62186, duration_ms=62208),
+                event('task_started', 510851)]
+        def read():
+            return collect(self.write(rows), 'codex', require_open=True)
+        got = read()
+        self.assertEqual(got['answer_start_ms'], 46933)
+        self.assertEqual(got['completion_ms'], 62024)
+        self.assertEqual(got['duration_ms'], 62208)
+        self.assertNotIn('elapsed_ms', got)
+        rows[-1] = event('task_started', 86400000)
+        self.assertEqual(read(), got)
+        # Only the last answer marks completion across a multi-turn task.
+        rows[6:]=[event('task_started', 80000), item('UserMessage', 80100, 80100),
+                  item('AgentMessage', 85000, 92000, 'final_answer'),
+                  event('task_complete', 93000), event('task_started', 510851)]
+        for row in rows[6:10]:
+            row['payload']['turn_id'] = 'b'
+        task = collect(self.write(rows), 'codex', 2, require_open=True)
+        self.assertEqual((task['answer_start_ms'], task['completion_ms']), (84865, 91865))
+        del rows[6:10]
+        rows[4]['payload']['turn_id'] = 'other'
+        self.assertNotIn('answer_start_ms', read())
+        self.assertEqual(read()['completion_ms'], 62051)
+        rows[4] = item('AgentMessage', 70000, 62159, 'final_answer')
+        self.assertNotIn('answer_start_ms', read())
 
     def test_missing_and_invalid_inputs(self):
         self.assertEqual(collect(Path('/nonexistent'), 'codex'), {})

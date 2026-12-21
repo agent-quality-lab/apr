@@ -44,7 +44,7 @@ def install_codex(bundle: Path):
         trial = (Path.home() / 'Developer/apr-inline-local').resolve()
         if old not in (bundle, trial):
             raise RuntimeError('apr-local points to an unknown location; refusing to replace it')
-    installed = _cli('list').get('installed', [])
+    installed = _cli('list', '--marketplace', MARKET).get('installed', []) if matches else []
     matches = [p for p in installed if p.get('pluginId') == PLUGIN]
     if len(matches) > 1:
         raise RuntimeError('Conflicting APR plugin registrations')
@@ -79,7 +79,7 @@ def install_codex(bundle: Path):
         result = _cli('add', PLUGIN)
         if result.get('pluginId') != PLUGIN or result.get('version') != version:
             raise RuntimeError('Codex did not install the expected APR version')
-        current = [p for p in _cli('list').get('installed', []) if p.get('pluginId') == PLUGIN]
+        current = [p for p in _cli('list', '--marketplace', MARKET).get('installed', []) if p.get('pluginId') == PLUGIN]
         if len(current) != 1 or not current[0].get('enabled') or current[0].get('version') != version:
             raise RuntimeError('Codex could not confirm the installed APR version is enabled')
     except Exception as exc:

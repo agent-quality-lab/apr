@@ -62,7 +62,7 @@ class MarketplacesTest(unittest.TestCase):
         script = self.bundle / 'plugins/apr/server.py'
         messages = [
             {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
-                'protocolVersion': '2025-11-25', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}}},
+                'protocolVersion': '2025-11-25', 'capabilities': {'extensions': {'io.modelcontextprotocol/ui': {}}}, 'clientInfo': {'name': 'test', 'version': '1'}}},
             {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'review_task', 'arguments': {
                 'request_id': 'portable-fixture', 'title': 'Fixture', 'category': 'coding',
                 'goal': 'Say hello', 'success_criteria': ['Greeting works'], 'result': 'Greeting works'}}},

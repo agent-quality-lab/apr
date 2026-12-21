@@ -6,15 +6,15 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from datetime import datetime, timezone
 
 from usage import collect
+from workers import clean_workers
 from settings import measurements_enabled
 
 SESSION = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 LABEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}")
-COUNTERS = ("turns", "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens",
-            "cache_creation_tokens", "reasoning_output_tokens", "duration_ms", "elapsed_ms", "tool_calls", "subagent_calls", "retry_events")
+COUNTERS = ("turns", "user_messages", "worker_count", "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens",
+            "cache_creation_tokens", "reasoning_output_tokens", "duration_ms", "completion_ms", "answer_start_ms", "tool_calls", "subagent_calls", "retry_events")
 
 
 def _session(root, pattern, identity):
@@ -43,15 +43,19 @@ def _clean(values):
         names = [s for s in values.get(key, []) if _label(s)]
         if names:
             data[key] = names[:64]
+    counts = values.get("tool_counts")
+    if isinstance(counts, dict):
+        data["tool_counts"] = {n: counts[n] for n in data.get("tools", [])
+                               if type(counts.get(n)) is int and counts[n] > 0}
+    if "worker_count" in data:
+        data["workers"] = clean_workers(values.get("workers"))
     if _label(values.get("effort")):
         data["effort"] = values["effort"]
     return data
 
 
-def measure(client, meta, turns, *, invoked_at=None):
+def measure(client, meta, turns):
     """Accept identity from the host transport only, never from tool arguments."""
-    if invoked_at is None:
-        invoked_at = datetime.now(timezone.utc)
     if not turns or not measurements_enabled():
         return {}
     try:
@@ -67,7 +71,7 @@ def measure(client, meta, turns, *, invoked_at=None):
             return {}
         if not path:
             return {}
-        raw = collect(path, source, turns, require_open=True, invoked_at=invoked_at)
+        raw = collect(path, source, turns, require_open=True)
         if not raw:
             return {}
         return dict(_clean(raw), source=source, scope=raw["scope"])
@@ -76,7 +80,7 @@ def measure(client, meta, turns, *, invoked_at=None):
 
 
 class Measurements:
-    """Store numeric and label aggregates alongside the store, outside the v1 schema."""
+    """Store aggregate measurements and short worker notes outside the v1 schema."""
     def __init__(self, directory):
         self.directory = directory / "measurements"
 
@@ -89,22 +93,25 @@ class Measurements:
         if not data:
             return
         try:
+            if data.get("source") not in ("codex", "claude-code") or data.get("scope") not in ("turn", "task"):
+                return
+            data = dict(_clean(data), source=data["source"], scope=data["scope"])
             dest = self._file(task_id)
             self.directory.mkdir(mode=0o700, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=self.directory, delete=False, mode="w") as f:
                 name = f.name
-                json.dump(data, f, allow_nan=False)
+                json.dump(data, f, allow_nan=False, ensure_ascii=False)
             try:
                 os.link(name, dest)  # A retry cannot replace the original measurement.
             finally:
                 os.unlink(name)
-        except (OSError, ValueError):
+        except (OSError, TypeError, ValueError):
             pass  # A missing measurement must never lose a review.
 
     def read(self, task_id):
         try:
             path = self._file(task_id)
-            if path.is_symlink() or path.stat().st_size > 32768:
+            if path.is_symlink() or path.stat().st_size > 131072:
                 return None
             data = json.loads(path.read_text())
             if (data["source"] in ("codex","claude-code") and data["scope"] in ("turn","task")):

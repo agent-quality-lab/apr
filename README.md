@@ -1,6 +1,6 @@
 # APR · Agent Performance Review
 
-After a task, say **“Rate this task.”** Compare your goal with what the agent delivered, check how long it took, and save a private rating. APR shows a review card in clients that support MCP Apps and includes a local browser form for other clients.
+After a task, say **“APR”** or **“Rate this task.”** Compare your goal with what the agent delivered, check how long it took, and save a private rating. APR opens reviews only inside the chat. If a client cannot display an interactive card, APR stops and explains what’s missing.
 
 **Codex · Claude Code · Claude Desktop on macOS**
 APR runs locally with Python 3.11+ and SQLite. No APR account, hosted database, or remote MCP connector is required.
@@ -55,10 +55,12 @@ Claude Desktop uses the same server through its local MCP configuration. Use the
 
 ## Time and review history
 
-**Time to review** runs from the first selected task prompt or recorded turn start until APR receives the review request. It includes pauses. **Time in completed turns** in run details adds up the durations of the selected turns. Neither value measures CPU time. APR shows missing timing as unavailable.
+**Task duration** runs from the first selected prompt (or turn start) through the final response (or last turn completion). It includes pauses between follow-ups and excludes the wait for APR. When Codex records when the final answer began, the card also shows that interval from the first prompt. **Time in completed turns** adds up recorded turn durations without gaps between turns. Older cards can show this sum when task duration is unavailable.
+
+In **Success criteria and run details**, expand **Tool calls** to see what the agent did and how often. Expand **Subagents and workers** to see who helped, their assignment, and any available model and reasoning settings. One **execution turn** can include several **user messages** sent while the agent works. The counts cover the selected task turns and exclude the rating request.
 
 To enable local timing after a direct install, run `python3 -I -B install.py settings --telemetry` from a checkout of this repo. Use `--no-telemetry` to turn it off. The settings command does not register plugins. Measurements require a matching local Codex or Claude Code session with usable timestamps. APR keeps aggregate measurements separate from reviews.
 
-The plugin opens existing public and trial SQLite histories in place. To browse previous reviews, run `python3 -I -B local_review.py` from the repository or `~/.local/share/apr-plugin/bundle/review` with the local installer. Use `--demo` for temporary samples.
+The plugin opens existing public and trial SQLite histories in place. To reopen an existing review, ask APR to show the saved card using its task ID.
 
 [Plugin and storage guide](docs/operators/apr-plugin.md) · [Legacy browser service](docs/operators/local-mcp.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

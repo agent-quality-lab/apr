@@ -5,7 +5,10 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -82,6 +85,57 @@ class BundleTests(unittest.TestCase):
                          ["plugins"][0]["displayName"], "APR")
         for f in (install.SOURCE / "apr_core").glob("*.py"):
             self.assertEqual((self.bundle / "plugin/apr_core" / f.name).read_bytes(), f.read_bytes())
+
+    def test_no_browser_in_installed_plugin(self):
+        self.run_install()
+        self.assertFalse((self.bundle / "review").exists())
+        self.assertFalse((self.bundle / "plugin/local_review.py").exists())
+        skill = (self.bundle / "plugin/skills/apr-inline/SKILL.md").read_text()
+        self.assertIn('“APR”', skill)
+        self.assertNotIn("local_review.py", skill)
+        self.assertNotIn("launcher", (self.bundle / "plugin/review.html").read_text())
+
+    @unittest.skipUnless(shutil.which("codex"), "Codex CLI not installed")
+    def test_codex_loads_installed_card_tools(self):
+        # A plugin can be listed and enabled even if Codex rejected its MCP manifest.
+        codex_home = self.home / ".codex"
+        codex_home.mkdir()
+        with patch.dict(os.environ, CODEX_HOME=str(codex_home)):
+            self.args.hosts = ["codex"]
+            self.run_install()
+            config = json.loads((self.bundle / "plugin/mcp.json").read_text())
+            self.assertEqual(config["mcpServers"]["apr_inline"]["command"], "python3")
+            with subprocess.Popen(["codex", "app-server"], cwd=self.home,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True) as proc:
+                timer = threading.Timer(20, proc.kill)
+                timer.start()
+                try:
+                    def rpc(method, params, ident=None):
+                        msg = dict(method=method, params=params)
+                        if ident is not None:
+                            msg["id"] = ident
+                        print(json.dumps(msg), file=proc.stdin, flush=True)
+                        if ident is None:
+                            return
+                        for line in proc.stdout:
+                            reply = json.loads(line)
+                            if reply.get("id") == ident:
+                                self.assertNotIn("error", reply)
+                                return reply["result"]
+                        self.fail("Codex did not return " + method)
+                    rpc("initialize", {"clientInfo": {"name":"apr_test", "version":"1"},
+                                       "capabilities":{"experimentalApi":True}}, 0)
+                    rpc("initialized", {})
+                    servers = rpc("mcpServerStatus/list", {}, 1)["data"]
+                    apr, = [s for s in servers if s["name"] == "apr_inline"]
+                    for tool in ("review_task", "show_review"):
+                        uri = apr["tools"][tool]["_meta"]["ui"]["resourceUri"]
+                        self.assertIn(uri, [r["uri"] for r in apr["resources"]])
+                    self.assertEqual(apr["tools"]["submit_review"]["_meta"]["ui"]["visibility"], ["app"])
+                finally:
+                    timer.cancel()
+                    proc.kill()
 
     def test_failed_second_host_can_resume(self):
         self.run_install()
