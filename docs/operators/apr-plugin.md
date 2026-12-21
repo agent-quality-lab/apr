@@ -8,6 +8,19 @@ python3 -I -B install.py codex claude-code claude-desktop
 
 The installer registers the current user only. The stable identifier is `apr-inline@apr-local` and the display name is APR. Codex and Claude Code run a bundled stdio server called `apr_inline`. Claude Desktop gets an `APR` entry in `~/Library/Application Support/Claude/claude_desktop_config.json`. When changing an existing Desktop config the installer saves a private copy beside it in `.apr-backups`. Keep backups private.
 
+## GitHub installs
+
+The Codex catalog at `.agents/plugins/marketplace.json` and the Claude Code catalog at `.claude-plugin/marketplace.json` both point to `plugins/apr/`. The folder is self-contained. The one-prompt local installer uses these same catalogs with the historical bundle path. Keep a single source per client. Check the named marketplace before updating. Run the following only if `apr-local` already points to this GitHub repository.
+
+| Client | Refresh the GitHub source | Update the plugin |
+| --- | --- | --- |
+| Codex | `codex plugin marketplace upgrade apr-local` | `codex plugin add apr-inline@apr-local` |
+| Claude Code | `claude plugin marketplace update apr-local` | `claude plugin update apr-inline@apr-local --scope user` |
+
+A direct GitHub install uses the client's Python 3.11+ on PATH. The browser fallback command returned by the server uses the installed plugin's own launcher. From a checkout you can also run `python3 -I -B plugins/apr/local_review.py`.
+
+For GitHub installs, run `python3 -I -B install.py settings --telemetry` from a clean checkout to enable local measurements, or `python3 -I -B install.py settings --no-telemetry` to disable them. Settings mode also supports `--data-dir` for existing custom stores. It leaves client registrations and caches alone.
+
 ## Upgrades and recovery
 
 - Leave previous installations in place until you have checked saved reviews. The installer accepts the known local trial and its own public bundle. It stops on unknown marketplace locations and conflicting Desktop entries. Check which installation owns a conflict before changing it.
@@ -27,18 +40,20 @@ Plugin preferences live in `~/.local/share/apr-plugin/preferences.json`. Use `--
 
 For a requested retrospective review, the agent specifies how many immediately preceding completed turns belong to the work. The default is one. Zero disables measurement for that review. APR requires a matching Codex thread or a bound Claude Code session ID. It reads local session records, excludes the current rating request and writes available aggregate metrics and labels under `measurements/` alongside the database. It does not copy transcripts there. Host availability and turn selection limit coverage. The card separates measured usage from agent-reported details. Keep sensitive material out of task summaries and rubrics. The chat client still processes tool inputs and results.
 
+**Time to review** measures the interval from the earliest selected prompt (or recorded turn start) through receipt of the APR tool call. It includes any idle time, the wait before requesting a review and the time for the host to invoke the tool. **Time in completed turns** adds the per-turn durations. Tool waits may count in both. Elapsed time requires ordered, timezone-aware boundaries and a matching open review turn. APR stores durations in milliseconds and leaves the original timestamps in the session. Reopening a card does not restart the clock. Standalone Desktop chats may supply no usable session data.
+
 ## OmniNode
 
 Standalone maps v1 `goal_met`, `run_overall` and `failure_reasons` to the existing APR `completion`, `overall` and `gap_reasons` fields. Usage measurements stay outside the shared v1 schema. The native adapter accepts an existing OmniMarket store via `Native.from_store`. Native submissions require all four ratings. Standalone requires the overall score and accepts the other ratings when provided.
 
-For an isolated native server, use an interpreter with the OmniMarket APR models available and run `APR_INLINE_BACKEND=native python3 -I -B plugin/server.py`. Its store is under `$APR_INLINE_HOME/native` (default `~/.apr-inline/native`). Use `python3 -I -B local_review.py --native --task ID` with the same interpreter and home for the browser form. This mode does not synchronize or import standalone data.
+For an isolated native server, use an interpreter with the OmniMarket APR models available and run `APR_INLINE_BACKEND=native python3 -I -B plugins/apr/server.py`. Its store is under `$APR_INLINE_HOME/native` (default `~/.apr-inline/native`). Use `python3 -I -B local_review.py --native --task ID` with the same interpreter and home for the browser form. This mode does not synchronize or import standalone data.
 
 ## Verification from source
 
 ```sh
 python3 -B -m unittest discover -s tests
 python3 -B scripts/smoke_local_alpha.py
-PYTHONPATH=plugin python3 -B -m unittest discover -s plugin_tests
+PYTHONPATH=plugins/apr python3 -B -m unittest discover -s plugin_tests
 ```
 
 The plugin suite exercises disposable host configurations and stores. CLI tests skip when their binaries are unavailable. Run it with an OmniMarket-enabled Python for native coverage. Protocol tests simulate the host. Confirm inline rendering in a new conversation on the target desktop app.

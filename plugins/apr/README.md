@@ -1,0 +1,35 @@
+# APR · Agent Performance Review
+
+In **Codex**, **Claude Code**, or **Claude Desktop**, say **“Rate this task.”** Check the result against your goal, select Yes or No, choose a score, and save. **Success criteria and run details** shows the rubric and measurements. **Back to review** preserves your draft.
+
+## Installation
+
+Paste this into Codex or Claude Code.
+
+> Install or update APR from https://github.com/agent-quality-lab/apr for this client. Follow the README on main and preserve my existing reviews, plugin source, and settings.
+
+For new installs, use the [GitHub installation commands](https://github.com/agent-quality-lab/apr#install-directly-from-github). Recent Claude Code versions also accept this command in chat.
+
+```text
+/plugin install apr-inline --marketplace agent-quality-lab/apr
+```
+
+If `apr-local` already exists, update the existing installation. The display name is **APR**. The identifier `apr-inline@apr-local` remains stable for upgrades.
+
+## Shared architecture
+
+| Client | How it loads APR |
+| --- | --- |
+| Codex | The repository catalog points here. Codex reads `plugin.json`, including `extensions.com.openai`, and `mcp.json`. |
+| Claude Code | The Claude catalog points to this same directory. Claude reads `.claude-plugin/plugin.json` and `.mcp.json`. |
+| Claude Desktop on macOS | The [local installer](https://github.com/agent-quality-lab/apr#local-mcp-setup) registers the Python server in the desktop app’s MCP configuration. |
+
+Each client starts its own local `server.py` process over standard input and output. This package includes its Python storage modules in `apr_core/`, the shared `review.html` card, and a temporary browser launcher in `local_review.py`. Clients with MCP Apps support can display the form in chat. The standalone runtime uses Python 3.11+ and its built-in SQLite library.
+
+Clients using the same account and data settings share their local review history. The optional OmniNode adapter uses the existing OmniMarket v1 review format. APR keeps usage measurements outside that format.
+
+## What the clock measures
+
+With [local measurements enabled](https://github.com/agent-quality-lab/apr#time-and-review-history), **Time to review** includes pauses from the first selected task prompt or turn start through the review request. **Time in completed turns** adds up the recorded turns. The agent selects the consecutive task turns before the review. APR excludes the rating turn from usage counts. Missing session data stays unavailable. The card separates agent reports from measured values.
+
+[Setup, privacy, storage and OmniNode](https://github.com/agent-quality-lab/apr/blob/main/docs/operators/apr-plugin.md)

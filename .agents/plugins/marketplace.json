@@ -1,0 +1,20 @@
+{
+  "name": "apr-local",
+  "interface": {
+    "displayName": "APR"
+  },
+  "plugins": [
+    {
+      "name": "apr-inline",
+      "source": {
+        "source": "local",
+        "path": "./plugins/apr"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

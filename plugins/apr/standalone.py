@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 core = Path(__file__).resolve().parent / "apr_core"
-sys.path.insert(0, str(core if core.is_dir() else Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(core))
 from review_store import ReviewStore
 from task_schema import validate_evidence
 

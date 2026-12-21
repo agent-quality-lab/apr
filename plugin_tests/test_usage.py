@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timezone
 
 from usage import collect
 
@@ -66,6 +67,38 @@ class UsageTest(unittest.TestCase):
         got = collect(self.write(rows), 'claude-code', require_open=True)
         self.assertEqual(got['total_tokens'], 10)
         self.assertEqual(got['duration_ms'], 2000)
+
+    def test_elapsed_selected_turns_include_idle_for_both_sources(self):
+        now = datetime(2026, 1, 1, 0, 0, 20, tzinfo=timezone.utc)
+        def ts(n):
+            return '2026-01-01T00:00:%02dZ' % n
+        for source in ('codex', 'claude-code'):
+            if source == 'codex':
+                def start(n):
+                    return {'timestamp': ts(n), 'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': str(n)}}
+                def end(n, started):
+                    return {'timestamp': ts(n), 'type': 'event_msg', 'payload': {'type': 'task_complete', 'turn_id': str(started), 'duration_ms': 2000}}
+            else:
+                def start(n):
+                    return {'timestamp': ts(n), 'type': 'user', 'message': {'content': 'private'}}
+                def end(n, started):
+                    return {'timestamp': ts(n), 'type': 'assistant', 'message': {'id': str(n), 'stop_reason': 'end_turn'}}
+            rows = [start(0), end(2, 0), start(10), end(12, 10), start(15)]
+            path = self.write(rows)
+            got = collect(path, source, 2, require_open=True, invoked_at=now)
+            self.assertEqual(got['elapsed_ms'], 20000)
+            self.assertEqual(got['duration_ms'], 4000)
+            self.assertEqual(collect(path, source, 1, require_open=True, invoked_at=now)['elapsed_ms'], 10000)
+            self.assertNotIn('2026-', str(got))
+            for bad in (None, 'not-a-time', ts(9), '2026-01-01T00:00:15'):
+                broken = [dict(row) for row in rows]
+                broken[-1]['timestamp'] = bad
+                self.assertNotIn('elapsed_ms', collect(self.write(broken), source, 2, require_open=True, invoked_at=now))
+            self.assertNotIn('elapsed_ms', collect(path, source, 2, require_open=True,
+                                                   invoked_at=datetime(2026, 1, 1, 0, 0, 14, tzinfo=timezone.utc)))
+            broken = [dict(row) for row in rows]
+            broken[1]['timestamp'] = ts(11)
+            self.assertNotIn('elapsed_ms', collect(self.write(broken), source, 2, require_open=True, invoked_at=now))
 
     def test_missing_and_invalid_inputs(self):
         self.assertEqual(collect(Path('/nonexistent'), 'codex'), {})

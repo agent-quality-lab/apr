@@ -1,0 +1,15 @@
+{
+  "name": "apr-local",
+  "metadata": {"description": "Rate agent tasks locally with APR."},
+  "owner": {
+    "name": "Agent Performance Review"
+  },
+  "plugins": [
+    {
+      "name": "apr-inline",
+      "displayName": "APR",
+      "source": "./plugins/apr",
+      "description": "Review a completed task and save a private rating."
+    }
+  ]
+}

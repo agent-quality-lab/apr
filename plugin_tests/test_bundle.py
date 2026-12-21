@@ -58,6 +58,31 @@ class BundleTests(unittest.TestCase):
         self.assertEqual({r["task_id"]: backend.get(r["task_id"])["review"]
                           for r in backend.list_tasks()}, saved)
 
+    def test_direct_install_settings_only(self):
+        self.args.hosts = ["settings"]
+        for enabled in (True, False):
+            self.args.telemetry = enabled
+            self.run_install()
+            self.assertEqual(json.loads((self.base / "preferences.json").read_text()), {"telemetry": enabled})
+            self.assertFalse(self.bundle.exists())
+            self.assertFalse((self.home / ".claude").exists())
+            self.assertFalse((self.home / ".codex").exists())
+
+    def test_installer_uses_same_name_and_core_as_marketplaces(self):
+        self.run_install()
+        for manifest in (".claude-plugin/plugin.json", "plugin.json"):
+            self.assertEqual((self.bundle / "plugin" / manifest).read_bytes(),
+                             (install.SOURCE / manifest).read_bytes())
+        for sub in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
+            deployed = json.loads((self.bundle / sub).read_text())
+            catalog = json.loads((install.ROOT / sub).read_text())
+            self.assertEqual(deployed["plugins"][0]["name"], catalog["plugins"][0]["name"])
+            self.assertEqual(deployed["name"], catalog["name"])
+        self.assertEqual(json.loads((self.bundle / ".claude-plugin/marketplace.json").read_text())
+                         ["plugins"][0]["displayName"], "APR")
+        for f in (install.SOURCE / "apr_core").glob("*.py"):
+            self.assertEqual((self.bundle / "plugin/apr_core" / f.name).read_bytes(), f.read_bytes())
+
     def test_failed_second_host_can_resume(self):
         self.run_install()
         old = self.bundle / "plugin/plugin.json"
@@ -69,7 +94,7 @@ class BundleTests(unittest.TestCase):
         with patch.dict(install.INSTALLERS, codex=fail):
             with self.assertRaisesRegex(RuntimeError, "Completed hosts: claude-desktop"):
                 self.run_install()
-        self.assertEqual(old.read_bytes(), (install.ROOT / "plugin/plugin.json").read_bytes())
+        self.assertEqual(old.read_bytes(), (install.SOURCE / "plugin.json").read_bytes())
         with patch.dict(install.INSTALLERS, codex=lambda path: "installed"):
             self.run_install()
         self.assertTrue((self.bundle / "plugin/server.py").exists())

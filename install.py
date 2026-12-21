@@ -14,16 +14,17 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from claude_plugin_install import install_code
-from codex_plugin_install import install_codex
-from install_claude import install_desktop
+from installers.claude_plugin_install import install_code
+from installers.codex_plugin_install import install_codex
+from installers.install_claude import install_desktop
 
 INSTALLERS = {"codex": install_codex, "claude-code": install_code, "claude-desktop": install_desktop}
+SOURCE = ROOT / "plugins/apr"
 CORE = ("review_schema.py", "review_store.py", "task_schema.py", "task_store.py",
         "desktop_resources.py", "inspector_schema.py", "codex_context.py")
 PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
           "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
-          "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
+          "local_review.py", "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
           "usage.py", "telemetry.py")
 
 
@@ -48,13 +49,22 @@ def assemble(stage):
     # Only include source files. Never copy a checkout's databases, credentials,
     # hooks, generated output, private settings or unrelated working files.
     for item in PLUGIN:
-        copy(ROOT / "plugin" / item, stage / "plugin" / item)
+        copy(SOURCE / item, stage / "plugin" / item)
     for item in CORE:
-        copy(ROOT / item, stage / "plugin/apr_core" / item)
+        copy(SOURCE / "apr_core" / item, stage / "plugin/apr_core" / item)
     copy(ROOT / "LICENSE", stage / "plugin/LICENSE")
-    copy(ROOT / "local_review.py", stage / "local_review.py")
-    copy(ROOT / "packaging/codex.json", stage / ".agents/plugins/marketplace.json")
-    copy(ROOT / "packaging/claude.json", stage / ".claude-plugin/marketplace.json")
+    # Use the same catalogs as GitHub, retaining the installed bundle's
+    # historical path so existing Desktop configurations keep working.
+    for file in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
+        path = stage / file
+        copy(ROOT / file, path)
+        catalog = json.loads(path.read_text())
+        entry, = catalog["plugins"]
+        if file.startswith(".agents"):
+            entry["source"]["path"] = "./plugin"
+        else:
+            entry["source"] = "./plugin"
+        path.write_text(json.dumps(catalog, indent=2) + "\n")
     for file in ("mcp.json", ".mcp.json"):
         path = stage / "plugin" / file
         config = json.loads(path.read_text())
@@ -62,7 +72,7 @@ def assemble(stage):
         path.write_text(json.dumps(config, indent=2) + "\n")
     launcher = stage / "review"
     launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) +
-                        ' -I -B "$(dirname "$0")/local_review.py" "$@"\n')
+                        ' -I -B "$(dirname "$0")/plugin/local_review.py" "$@"\n')
     launcher.chmod(0o700)
     (stage / ".apr-bundle.json").write_text(json.dumps(inventory(stage), sort_keys=True))
 
@@ -117,12 +127,19 @@ def install(args):
     lock = os.open(base / "install.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        prefs = configure(base, args)
+        if args.hosts == ["settings"]:
+            with tempfile.TemporaryDirectory(dir=base) as tmp:
+                f = Path(tmp) / "preferences.json"
+                f.write_text(json.dumps(prefs) + "\n")
+                f.replace(base / "preferences.json")
+            print("Local measurements:", "enabled" if prefs.get("telemetry") else "off")
+            return
         bundle = base / "bundle"
         if bundle.is_symlink() or (bundle.exists() and (
                 not (bundle/".apr-bundle.json").is_file() or
                 inventory(bundle) != json.loads((bundle/".apr-bundle.json").read_text()))):
             raise ValueError("Existing bundle is unmanaged or changed. Inspect it before upgrading.")
-        prefs = configure(base, args)
         with tempfile.TemporaryDirectory(dir=base) as tmp:
             stage = Path(tmp) / "new"
             assemble(stage)
@@ -178,13 +195,16 @@ def install(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("hosts", nargs="+", choices=tuple(INSTALLERS))
+    parser.add_argument("hosts", nargs="+", choices=(*INSTALLERS, "settings"))
     parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=None,
                         help="Opt in or out of local usage measurement on requested reviews")
     parser.add_argument("--data-dir", help="Select a previously customized public APR database directory")
     args = parser.parse_args()
     if sys.version_info < (3, 11) or sys.platform not in ("darwin", "linux"):
         parser.error("Use Python 3.11+ on macOS or Linux")
+    if "settings" in args.hosts and (args.hosts != ["settings"] or
+                                      (args.telemetry is None and not args.data_dir)):
+        parser.error("Use settings alone with --telemetry, --no-telemetry or --data-dir")
     if "claude-desktop" in args.hosts and sys.platform != "darwin":
         parser.error("Claude Desktop registration is supported on macOS")
     for host, cli in (("codex", "codex"), ("claude-code", "claude")):

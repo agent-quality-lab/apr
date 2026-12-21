@@ -9,7 +9,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-SERVER = (Path(__file__).resolve().parent / ".." / "plugin" / "server.py").resolve()
+SERVER = (Path(__file__).resolve().parent / ".." / "plugins/apr" / "server.py").resolve()
 PROTOCOL = "2025-11-25"
 APP_MIME = "text/html;profile=mcp-app"
 GOAL = "Fixture goal: add a greeting function"

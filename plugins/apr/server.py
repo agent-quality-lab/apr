@@ -2,8 +2,10 @@
 import json
 import os
 import secrets
+import shlex
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -12,10 +14,10 @@ from contracts import START, FINISH, TASK, SUBMIT, REVIEW, SCORES, obj, validate
 
 from telemetry import Measurements, measure
 
-URI = "ui://apr/review-v3.html"
+URI = "ui://apr/review-v4.html"
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -95,8 +97,9 @@ class App:
             return response("Finish the task before opening its review.", error=True)
         task_id = card["task_id"]
         if not self.inline:
-            return response("Open ~/.local/share/apr-plugin/bundle/review for APR task "
-                            + task_id, summary(card))
+            launcher = shlex.join(["python3", "-I", "-B", str(ROOT / "local_review.py"),
+                                   *(["--native"] if self.mode == "native" else []), "--task", task_id])
+            return response("Open the local APR form with " + launcher, summary(card))
         fields = ("title", "goal", "success_criteria", "runtime", "baseline_missing", "baseline_source",
                   "result", "run_details", "review")
         view = {**summary(card), **{k: card.get(k) for k in fields}, "mode": self.mode}
@@ -138,17 +141,17 @@ class App:
         return response("Review skipped." if skip else "Review saved locally.",
                         {**summary(saved), "action": "skipped" if skip else "saved"})
 
-    def deliver(self, args, meta, turns):
+    def deliver(self, args, meta, turns, invoked_at):
         store = getattr(self.backend, "measurements", None)
         stats = {}
         if store and turns and self.backend.get(args["task_id"])["status"] == "in_progress":
-            stats = measure(self.client, meta, turns)
+            stats = measure(self.client, meta, turns, invoked_at=invoked_at)
         saved = self.backend.finish(args)
         if stats:
             store.record(saved["task_id"], stats)
         return saved
 
-    def review_task(self, args, meta):
+    def review_task(self, args, meta, invoked_at):
         start = {k: v for k, v in args.items() if k in START["properties"]}
         start.update(baseline_missing=True, baseline_source="agent-reported")
         if "runtime" not in start:
@@ -157,10 +160,11 @@ class App:
         task = self.backend.start(start)
         finish = {k: args[k] for k in ("result", "interrupted", "run_details") if k in args}
         finish.update(task_id=task["task_id"], event_id=args["request_id"])
-        self.deliver(finish, meta, args.get("completed_turns", 1))
+        self.deliver(finish, meta, args.get("completed_turns", 1), invoked_at)
         return self.show(task["task_id"])
 
     def call(self, name, args, meta=None):
+        invoked_at = datetime.now(timezone.utc)
         if name not in SCHEMAS:
             return response("Unknown APR tool.", error=True)
         try:
@@ -171,7 +175,7 @@ class App:
             if self.backend is None:
                 self.backend = open_backend(self.mode)
             if name == "review_task":
-                return self.review_task(args, meta or {})
+                return self.review_task(args, meta or {}, invoked_at)
             if name == "show_review":
                 return self.show(**args)
             if name == "submit_review":
@@ -181,7 +185,7 @@ class App:
             else:
                 finish = dict(args)
                 turns = finish.pop("completed_turns", 0)
-                data = summary(self.deliver(finish, meta or {}, turns))
+                data = summary(self.deliver(finish, meta or {}, turns, invoked_at))
             return response(json.dumps(data), data)
         except Exception as exc:
             # Never return arbitrary exception text containing task evidence or storage paths.
@@ -221,7 +225,7 @@ class App:
             return {"resourceTemplates": []}
         if method == "resources/read":
             # Existing conversations can still request the first card URI.
-            if params.get("uri") not in (URI, "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+            if params.get("uri") not in (URI, "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
                 raise ValueError
             ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
             return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},
