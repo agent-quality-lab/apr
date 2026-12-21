@@ -1,7 +1,7 @@
 {
   "name": "apr-inline",
   "displayName": "APR",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Local APR task reviews with an optional inline card.",
   "author": {
     "name": "Agent Performance Review"

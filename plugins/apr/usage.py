@@ -1,9 +1,11 @@
 """Read bounded, completed turn usage from an explicitly supplied JSONL file."""
 import json
 import math
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime
 from pathlib import Path
+
+from workers import Delegations, aggregate
 
 
 def _number(value):
@@ -14,6 +16,7 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
     if source not in ('codex', 'claude-code') or not isinstance(turns, int) or turns < 1:
         return {}
     completed = deque(maxlen=turns)
+    agents = Delegations()
     current = None
     cumulative = None
     seen_count = False
@@ -42,7 +45,10 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                         if current is not None:
                             completed.clear()
                         current = {'base': cumulative, 'last': None, 'models': set(), 'tools': [], 'start': row.get('timestamp'), 'id': payload.get('turn_id'), 'direct': None, 'efforts': set(), 'first_count': not seen_count}
+                    elif row.get('type') == 'response_item' and typ == 'message' and current is not None and payload.get('role') == 'user':
+                        current['messages'] = current.get('messages', 0) + 1
                     elif row.get('type') == 'event_msg' and typ == 'user_message' and current is not None:
+                        current['user_events'] = current.get('user_events', 0) + 1
                         if row.get('timestamp'):
                             current.setdefault('prompt', row['timestamp'])
                     elif row.get('type') == 'event_msg' and typ == 'turn_aborted':
@@ -67,7 +73,17 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                             current['models'].add(model)
                     elif row.get('type') == 'response_item' and current is not None and typ in ('function_call', 'custom_tool_call'):
                         name = payload.get('name')
+                        call_id = payload.get('call_id')
+                        if isinstance(call_id, str) and call_id:
+                            seen = current.setdefault('calls', set())
+                            if call_id in seen:
+                                continue
+                            seen.add(call_id)
                         current['tools'].append(name if isinstance(name, str) else None)
+                        if payload.get('status') not in ('failed', 'cancelled'):
+                            agents.capture(current, name, payload.get('arguments'), call_id, payload.get('input'))
+                    elif row.get('type') == 'response_item' and typ in ('function_call_output', 'custom_tool_call_output'):
+                        agents.result(payload.get('call_id'), payload.get('output'), payload.get('status') == 'failed')
                     elif row.get('type') == 'event_msg' and typ == 'token_count':
                         info = payload.get('info') or {}
                         total = info.get('total_token_usage') if isinstance(info, dict) else None
@@ -83,6 +99,10 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                             completed.clear()
                         else:
                             item = _codex_turn(current, row.get('timestamp'))
+                            item['delegations'] = current.get('delegations', [])
+                            messages = max(current.get('user_events', 0), current.get('messages', 0))
+                            if messages:
+                                item['user_messages'] = messages
                             item['_start'] = current.get('prompt', current['start'])
                             item['_end'] = row.get('timestamp')
                             if _number(payload.get('duration_ms')):
@@ -99,6 +119,9 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                     if typ == 'user':
                         content = message.get('content')
                         is_result = isinstance(content, list) and content and all(isinstance(x, dict) and x.get('type') == 'tool_result' for x in content)
+                        if is_result:
+                            for part in content:
+                                agents.result(part.get('tool_use_id'), row.get('toolUseResult'), part.get('is_error'))
                         if not is_result:
                             if current is not None:
                                 completed.clear()
@@ -119,8 +142,11 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                                     ident = item.get('id')
                                     if isinstance(ident, str) and not any(x[0] == ident for x in current['tools']):
                                         current['tools'].append((ident, item.get('name')))
+                                        agents.capture(current, item.get('name'), item.get('input'), ident)
                         if message.get('stop_reason') == 'end_turn':
                             item = _claude_turn(current, row.get('timestamp'))
+                            item['delegations'] = current.get('delegations', [])
+                            item['user_messages'] = 1
                             item['_start'] = current.get('prompt', current['start'])
                             item['_end'] = row.get('timestamp')
                             completed.append(item)
@@ -130,7 +156,9 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
     if (require_open and current is None) or len(completed) < turns:
         return {}
     result = {'source': source, 'scope': 'turn' if turns == 1 else 'task', 'turns': turns}
-    for key in ('input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_creation_tokens', 'reasoning_output_tokens', 'total_tokens', 'duration_ms', 'tool_calls'):
+    result.update(aggregate(completed))
+    result["tool_counts"] = dict(Counter(name for t in completed for name in t.get("tools", [])))
+    for key in ('user_messages', 'input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_creation_tokens', 'reasoning_output_tokens', 'total_tokens', 'duration_ms', 'tool_calls'):
         if all(key in item for item in completed):
             result[key] = sum(item[key] for item in completed)
     if invoked_at is not None and current is not None:

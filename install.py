@@ -25,7 +25,7 @@ CORE = ("review_schema.py", "review_store.py", "task_schema.py", "task_store.py"
 PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
           "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
           "local_review.py", "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
-          "usage.py", "telemetry.py")
+          "usage.py", "telemetry.py", "workers.py")
 
 
 def copy(source, target):

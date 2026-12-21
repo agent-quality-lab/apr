@@ -43,6 +43,19 @@ footer{border-top:1px solid var(--line);padding-top:14px;padding-bottom:14px}
 #error{color:var(--error);font-size:14px;padding:0 20px 14px}#done{background:var(--tone);border-radius:12px;margin:0 16px 16px}
 #done p{margin-top:6px}#done h2{display:flex;gap:8px;align-items:center}
 #detailsPage{padding-top:12px}#back{color:var(--blue);padding:0 10px 0 0;font-weight:650}#detailsTitle{margin:12px 0 2px}#detailsContext{margin-bottom:22px}#more h2{margin:22px 0 8px}#more ul{margin:10px 0 0;padding-left:21px}#more li{padding:3px 0}#more .note{color:var(--muted);font-size:13px;margin:6px 0}#more .detail-group{background:var(--tone);border-radius:12px;padding:4px 14px;margin:10px 0}#more .detail-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,2fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}#more .detail-row:last-child{border:0}#more .detail-label{color:var(--muted)}#more .detail-value{text-align:right;font-variant-numeric:tabular-nums}#more .detail-caption{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em;margin:14px 0 3px}
+#more details{border-bottom:1px solid var(--line);font-size:14px}
+#more details:last-child{border-bottom:0}
+#more summary{cursor:pointer;display:flex;align-items:center;gap:9px;min-height:44px;color:var(--blue);font-weight:550}
+#more summary::-webkit-details-marker{display:none}
+#more summary::after{content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 4px}
+#more details[open]>summary::after{transform:rotate(45deg)}
+#more summary strong{margin-left:auto;font-variant-numeric:tabular-nums}
+#more .worker{border-top:1px solid var(--line);padding:12px 0}
+#more .worker b{font-weight:600}#more .worker small{display:block;margin-top:3px}
+#more .worker p{margin:5px 0 0}
+#more .operation{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:8px 0;border-top:1px solid var(--line)}
+#more .operation code{font-size:12px;color:var(--muted)}
+#more .operation small{grid-column:1/-1}
 [hidden]{display:none!important}
 @container(max-width:505px){#facts{grid-template-columns:1fr;gap:14px;margin-top:14px}#facts div+div{padding:0;border:0}.row{align-items:flex-start;flex-direction:column;padding:8px 0;gap:6px}.stars label{width:min(44px,16cqw)}.choices{width:100%}.choices label{flex:1}header{gap:5px}.brand{font-size:12px}#storage{font-size:12px}footer{padding-inline:12px}}
 @media(pointer:coarse){.stars label{width:min(44px,16cqw)}#why label{min-height:44px}}
@@ -134,6 +147,72 @@ function finish(saved){
   el('receipt').textContent=saved?[(saved.goal_met==='yes'?'Goal met':'Goal missed'),...(saved.failure_reasons||[]).map(r=>reasons[r]),...Object.entries(metrics).filter(([k])=>saved.ratings[k]).map(([k,label])=>label+' '+saved.ratings[k]+'/5')].join(' · '):'No rating was recorded. Ask to reopen this task whenever you’re ready.';
   el('headline').focus();
 }
+const actions={
+  exec:'Run code or call connected tools',
+  exec_command:'Run a terminal command',
+  shell:'Run a shell command',
+  shell_command:'Run a shell command',
+  Bash:'Run a terminal command',
+  js:'Control the browser or an app with JavaScript',
+  followup_task:'Give an existing worker another assignment',
+  send_input:'Send instructions to an existing worker',
+  send_message:'Message a running worker',
+  spawn_agent:'Start a new worker',
+  Agent:'Delegate work to a Claude agent',
+  Task:'Delegate work to a Claude agent',
+  list_agents:'Check which workers are active',
+  wait:'Wait for a running operation to return',
+  wait_agent:'Wait for a worker to respond',
+  write_stdin:'Check or send input to a running command',
+  apply_patch:'Edit files',Read:'Read files',Edit:'Edit files',Write:'Write files',
+  Grep:'Search file contents',Glob:'Find files by name'
+};
+function disclosure(parent,label,total){
+  const box=node('details',''),heading=node('summary',label);
+  heading.append(node('strong',String(total)));box.append(heading);parent.append(box);
+  box.addEventListener('toggle',resize);
+  return box;
+}
+function showActivity(parent,data){
+  if(Number.isInteger(data.worker_count)){
+    const people=data.workers||[];
+    const reports=people.filter(w=>w.reported_only).length;
+    if(data.worker_count>0){
+      const box=disclosure(parent,'Subagents and workers',data.worker_count);
+      const counts={};
+      for(const w of people){
+        const type={codex:'Codex','claude-code':'Claude Code',droid:'Droid CLI',amp:'Amp CLI'}[w.provider]||'Worker';
+        counts[type]=(counts[type]||0)+1;
+        const title=type+(w.name?' · '+w.name:' #'+counts[type]);
+        const state=w.reported_only?'Agent-reported':w.reused?'Reused':'Launch requested';
+        const info=[state,w.model||'Model unavailable',w.effort?w.effort+' reasoning':'',w.assignments>1?w.assignments+' assignments':''].filter(Boolean);
+        const line=node('div','');line.className='worker';
+        line.append(node('b',title),node('small',info.join(' · ')));
+        line.append(node('p',w.summary||'Assignment unavailable.'));
+        if(w.reported_config)line.append(node('small','Missing settings supplied by the agent'));
+        if(w.summary&&!w.reported_only)line.append(node('small',w.reported?'Summary by the agent':'Inferred assignment category'));
+        box.append(line);
+      }
+      if(data.worker_count>people.length)box.append(node('small','Showing the first '+people.length+' workers.'));
+      const foot=node('p',reports?(data.worker_count-reports)+' observed · '+reports+' reported by the agent':'Counts include reused agents. Model and reasoning reflect the requested configuration.');
+      foot.className='note';box.append(foot);
+    }else{
+      const line=node('div','');line.className='detail-row';
+      line.append(node('span','Subagents and workers'),Object.assign(node('span','None detected'),{className:'detail-value'}));
+      parent.append(line);
+    }
+  }
+  if(data.tools?.length){
+    const box=disclosure(parent,Number.isFinite(data.tool_calls)?'Tool calls':'Tool types',data.tool_calls??data.tools.length);
+    for(const name of data.tools){
+      const item=node('div','');item.className='operation';
+      const action=Object.hasOwn(actions,name)?actions[name]:name.replaceAll('_',' ');
+      const count=data.tool_counts?.[name];
+      item.append(node('span',action),node('span',Number.isFinite(count)?count+'×':''),node('small',name));
+      box.append(item);
+    }
+  }
+}
 function display(meta){
   if(!meta?.card||card)return;
   card=meta.card;ticket=meta.ticket;
@@ -164,21 +243,24 @@ function display(meta){
   if(telemetry){
     const source={'codex':'Codex','claude-code':'Claude Code','mcp':'MCP'}[telemetry.source]||telemetry.source;
     const scope={task:'Completed task turns',turn:'Previous completed turn',review:'Review session'}[telemetry.scope]||'Recorded scope';
-    const fields={turns:'Turns',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',elapsed_ms:'Time to review',duration_ms:'Time in completed turns',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
+    const fields={turns:'Execution turns',user_messages:'User messages',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',elapsed_ms:'Time to review',duration_ms:'Time in completed turns',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
     const values={...telemetry};
+    if(telemetry.tools?.length)delete fields.tool_calls;
+    if(Number.isInteger(telemetry.worker_count))delete fields.subagent_calls;
     if(!Number.isFinite(values.total_tokens)&&telemetry.source==='claude-code'&&['input_tokens','output_tokens','cached_input_tokens','cache_creation_tokens'].every(k=>Number.isFinite(values[k])))values.total_tokens=values.input_tokens+values.output_tokens+values.cached_input_tokens+values.cache_creation_tokens;
     const hasData=Object.keys(fields).some(k=>Number.isFinite(values[k]))||telemetry.models?.length||telemetry.tools?.length||telemetry.effort;
     if(hasData){
       const measured=group(['Measured',source,scope].filter(Boolean).join(' · '));
       if(telemetry.models?.length)row(measured,'Model',telemetry.models.join(', '));
       if(telemetry.effort)row(measured,'Effort',telemetry.effort);
-      if(telemetry.tools?.length)row(measured,'Tools',telemetry.tools.join(', '));
+      showActivity(measured,telemetry);
       for(const [key,label] of Object.entries(fields))if(Number.isFinite(values[key])){
         let value=values[key].toLocaleString();
         if(key==='duration_ms'||key==='elapsed_ms'){if(!validTime(values[key]))continue;value=duration(values[key])}
         row(measured,label,value);
       }
     }
+    if(telemetry.turns)note('An execution turn can include several messages sent while the agent is working. Counts cover only the selected turns before the rating request.');
     note('Time to review runs from the first selected user prompt or turn start to the APR request, including pauses. Time in completed turns adds up the recorded duration of each turn.');
     if(!['input_tokens','output_tokens','total_tokens'].some(key=>Number.isFinite(values[key])))note([telemetry.host,'Token and usage data were not provided for this scope.'].filter(Boolean).join(' · '));
     else if(!Number.isFinite(values.tool_calls))note('Tool call count was not provided for this scope.');
@@ -186,12 +268,16 @@ function display(meta){
     note('Timing is unavailable. APR needs enabled measurements and a matching session with timestamps.');
     note('Token and tool call counts are unavailable.');
   }
-  const reportedTools=(run.tools||[]).filter(name=>!telemetry?.tools?.includes(name));
+  const providers=new Set(telemetry?.workers?.map(w=>w.provider));
+  const reportedTools=(run.tools||[]).filter(name=>!telemetry?.tools?.includes(name)&&
+    !(providers.has('codex')&&/^(terra|codex) subagents?$/i.test(name))&&
+    !(providers.has('droid')&&/^droid cli$/i.test(name))&&
+    !(providers.has('amp')&&/^amp cli$/i.test(name)));
   const reportedModel=run.model&&!telemetry?.models?.includes(run.model);
   if(reportedModel||reportedTools.length||run.resources?.length){
     const reported=group('Reported by the agent');
     if(reportedModel)row(reported,'Model',run.model);
-    if(reportedTools.length)row(reported,'Tools',reportedTools.join(', '));
+    if(reportedTools.length)row(reported,'Software used',reportedTools.join(', '));
     for(const r of run.resources||[])row(reported,r.name.replaceAll('_',' '),r.value.toLocaleString()+' '+(r.unit||''));
   }
   if(card.review){finish(card.review);return}
@@ -266,7 +352,7 @@ function legacyData(){
   }
 }
 window.addEventListener('openai:set_globals',legacyData);
-if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.3.0'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
+if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.3.1'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
   context(h?.hostContext);
   post({method:'ui/notifications/initialized',params:{}});
   new ResizeObserver(resize).observe(document.querySelector('main'));resize();

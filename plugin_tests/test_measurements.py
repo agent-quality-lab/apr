@@ -54,7 +54,10 @@ class MeasurementsTest(unittest.TestCase):
 
     def exercise(self, mode):
         s = self.send(mode)
-        first = self.review(s, completed_turns=2)
+        notes = [dict(name="droid:1", summary="Check the row count.")]
+        first = self.review(s, completed_turns=2, worker_notes=notes)
+        self.assertTrue(first["telemetry"]["workers"][0]["reported_only"])
+        self.assertNotIn("worker_notes", first)
         self.assertEqual(first["telemetry"]["total_tokens"],23)
         self.assertEqual(first["telemetry"]["tool_calls"],2)
         self.assertEqual(first["telemetry"]["duration_ms"],680)
@@ -63,6 +66,18 @@ class MeasurementsTest(unittest.TestCase):
         self.assertEqual(first["telemetry"],self.review(s, completed_turns=2)["telemetry"])
         card=self.send(mode).call("show_review",{"task_id":first["task_id"]})["_meta"]["card"]
         self.assertEqual(card["telemetry"], first["telemetry"])
+
+        start = dict(self.args, request_id=str(uuid4()))
+        result = start.pop("result")
+        task = s.call("start_task", start)["structuredContent"]["task_id"]
+        finish = dict(task_id=task, event_id=str(uuid4()), result=result,
+                      completed_turns=1, worker_notes=notes)
+        reply = s.request("tools/call", dict(name="finish_task", arguments=finish,
+                                            _meta=dict(threadId=self.thread)))["result"]
+        self.assertFalse(reply["isError"])
+        self.assertNotIn("Check the row count", str(reply))
+        reopened = s.call("show_review", {"task_id": task})["_meta"]["card"]
+        self.assertEqual(reopened["telemetry"]["workers"][0]["summary"], notes[0]["summary"])
 
     def test_standalone(self):
         self.exercise("standalone")

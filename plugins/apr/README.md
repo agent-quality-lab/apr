@@ -28,6 +28,10 @@ Each client starts its own local `server.py` process over standard input and out
 
 Clients using the same account and data settings share their local review history. The optional OmniNode adapter uses the existing OmniMarket v1 review format. APR keeps usage measurements outside that format.
 
+## Reading run details
+
+Expand **Subagents and workers** to see new and reused workers, brief assignments and requested settings when available. APR labels agent reports and inferred categories. Expand **Tool calls** for counts and plain-language explanations. **Execution turns** count completed runs in the selected task. A message sent while the agent is working can be part of the same turn.
+
 ## What the clock measures
 
 With [local measurements enabled](https://github.com/agent-quality-lab/apr#time-and-review-history), **Time to review** includes pauses from the first selected task prompt or turn start through the review request. **Time in completed turns** adds up the recorded turns. The agent selects the consecutive task turns before the review. APR excludes the rating turn from usage counts. Missing session data stays unavailable. The card separates agent reports from measured values.

@@ -57,6 +57,8 @@ Claude Desktop uses the same server through its local MCP configuration. Use the
 
 **Time to review** runs from the first selected task prompt or recorded turn start until APR receives the review request. It includes pauses. **Time in completed turns** in run details adds up the durations of the selected turns. Neither value measures CPU time. APR shows missing timing as unavailable.
 
+In **Success criteria and run details**, expand **Tool calls** to see what the agent did and how often. Expand **Subagents and workers** to see who helped, their assignment, and any available model and reasoning settings. One **execution turn** can include several **user messages** sent while the agent works. The counts cover the selected task turns and exclude the rating request.
+
 To enable local timing after a direct install, run `python3 -I -B install.py settings --telemetry` from a checkout of this repo. Use `--no-telemetry` to turn it off. The settings command does not register plugins. Measurements require a matching local Codex or Claude Code session with usable timestamps. APR keeps aggregate measurements separate from reviews.
 
 The plugin opens existing public and trial SQLite histories in place. To browse previous reviews, run `python3 -I -B local_review.py` from the repository or `~/.local/share/apr-plugin/bundle/review` with the local installer. Use `--demo` for temporary samples.

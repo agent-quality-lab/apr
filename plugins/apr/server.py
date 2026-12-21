@@ -13,11 +13,12 @@ sys.path.insert(0, str(ROOT))
 from contracts import START, FINISH, TASK, SUBMIT, REVIEW, SCORES, obj, validate
 
 from telemetry import Measurements, measure
+from workers import annotate
 
-URI = "ui://apr/review-v4.html"
+URI = "ui://apr/review-v5.html"
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -33,7 +34,7 @@ TOOLS = [
     tool("review_task", "When a person asks to rate this task, use APR once to open the review card. "
          "Summarize the task in this conversation, including gaps. Use a unique request_id per delivery. "
          "Include only known model and tools in run_details. Measurements default to the previous "
-         "completed turn. Never submit scores. Reopen an existing card with show_review.",
+         "completed turn. Include worker_notes for delegated assignments, including reused agents and external workers. Never submit scores. Reopen an existing card with show_review.",
          REVIEW, meta={"ui": {"resourceUri": URI, "visibility": ["model", "app"]},
                        "openai/outputTemplate": URI}),
     tool("start_task", "Opt in one task for local APR. For late review set baseline_missing true. "
@@ -141,13 +142,14 @@ class App:
         return response("Review skipped." if skip else "Review saved locally.",
                         {**summary(saved), "action": "skipped" if skip else "saved"})
 
-    def deliver(self, args, meta, turns, invoked_at):
+    def deliver(self, args, meta, turns, invoked_at, notes):
         store = getattr(self.backend, "measurements", None)
         stats = {}
         if store and turns and self.backend.get(args["task_id"])["status"] == "in_progress":
             stats = measure(self.client, meta, turns, invoked_at=invoked_at)
         saved = self.backend.finish(args)
         if stats:
+            annotate(stats, notes)
             store.record(saved["task_id"], stats)
         return saved
 
@@ -160,7 +162,7 @@ class App:
         task = self.backend.start(start)
         finish = {k: args[k] for k in ("result", "interrupted", "run_details") if k in args}
         finish.update(task_id=task["task_id"], event_id=args["request_id"])
-        self.deliver(finish, meta, args.get("completed_turns", 1), invoked_at)
+        self.deliver(finish, meta, args.get("completed_turns", 1), invoked_at, args.get("worker_notes", []))
         return self.show(task["task_id"])
 
     def call(self, name, args, meta=None):
@@ -185,7 +187,8 @@ class App:
             else:
                 finish = dict(args)
                 turns = finish.pop("completed_turns", 0)
-                data = summary(self.deliver(finish, meta or {}, turns, invoked_at))
+                notes = finish.pop("worker_notes", [])
+                data = summary(self.deliver(finish, meta or {}, turns, invoked_at, notes))
             return response(json.dumps(data), data)
         except Exception as exc:
             # Never return arbitrary exception text containing task evidence or storage paths.
@@ -225,7 +228,7 @@ class App:
             return {"resourceTemplates": []}
         if method == "resources/read":
             # Existing conversations can still request the first card URI.
-            if params.get("uri") not in (URI, "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+            if params.get("uri") not in (URI, "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
                 raise ValueError
             ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
             return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},

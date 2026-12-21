@@ -42,6 +42,16 @@ For a requested retrospective review, the agent specifies how many immediately p
 
 **Time to review** measures the interval from the earliest selected prompt (or recorded turn start) through receipt of the APR tool call. It includes any idle time, the wait before requesting a review and the time for the host to invoke the tool. **Time in completed turns** adds the per-turn durations. Tool waits may count in both. Elapsed time requires ordered, timezone-aware boundaries and a matching open review turn. APR stores durations in milliseconds and leaves the original timestamps in the session. Reopening a card does not restart the clock. Standalone Desktop chats may supply no usable session data.
 
+### Workers and tools
+
+With local measurement enabled, APR counts user messages separately from completed execution turns when the host supplies them. **Tool calls** shows host operations and their frequencies. One operation can run several commands. **Software used** lists additional tools reported by the agent.
+
+**Subagents and workers** counts identifiable Codex and Claude Code workers assigned during the selected turns. Reassigning the same worker counts once. Earlier launches in the same session can supply its name, model and reasoning setting. Direct Droid and Amp CLI requests count when visible. Tool listings and help requests do not count. Launch settings can differ from the eventual runtime. Token totals come from the host session. APR does not add separate worker token estimates.
+
+For `review_task` or `finish_task`, the reviewing agent can supply `worker_notes` with a name such as `codex:checks` or `droid:1`, a short, non-sensitive assignment summary, and known model or effort. APR labels these summaries and distinguishes reported settings from recorded launch data. When no launch is visible for a CLI provider, APR can show separately labeled reports for it. Hidden wrappers and incomplete logs can leave gaps. Without a summary APR may infer a broad category or show that the assignment is unavailable.
+
+APR stores up to 64 worker entries in a local measurement file. Never include prompts, paths, commands or secrets in notes. The parser keeps no raw commands or prompt excerpts. Existing measurements stay unchanged when a review reopens. Worker notes stay outside the OmniMarket v1 review format.
+
 ## OmniNode
 
 Standalone maps v1 `goal_met`, `run_overall` and `failure_reasons` to the existing APR `completion`, `overall` and `gap_reasons` fields. Usage measurements stay outside the shared v1 schema. The native adapter accepts an existing OmniMarket store via `Native.from_store`. Native submissions require all four ratings. Standalone requires the overall score and accepts the other ratings when provided.

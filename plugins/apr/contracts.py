@@ -84,9 +84,15 @@ def validate(schema, value):
 # Local-only selection. Strip it before dispatching OmniMarket v1 requests.
 COMPLETED_TURNS = dict(type="integer", minimum=0, maximum=32,
                        description="Consecutive completed turns in this task immediately before the review. Use 0 for uncertain scope, same-turn work or no measurements.")
-FINISH["properties"]["completed_turns"] = COMPLETED_TURNS
+WORKER_NOTES = many(obj(dict(name=string(128, pattern=r"^(codex|claude-code|droid|amp):[A-Za-z0-9._/+\-]+$"),
+                             summary=string(160), model=string(100), effort=string(24)),
+                        ["name", "summary"]), 64)
+WORKER_NOTES["description"] = ("One brief sentence per worker about its assignment. Use provider:name "
+                               "or provider:ordinal (per provider) for unnamed workers, e.g. codex:usage, droid:1. "
+                               "Never include raw prompts, sensitive information, commands or paths.")
+FINISH["properties"].update(completed_turns=COMPLETED_TURNS, worker_notes=WORKER_NOTES)
 REVIEW = obj({**{k: START["properties"][k] for k in (
                  "request_id", "title", "goal", "category", "success_criteria", "runtime")},
               "result": string(), "run_details": RUN, "interrupted": BOOL,
-              "completed_turns": COMPLETED_TURNS},
+              "completed_turns": COMPLETED_TURNS, "worker_notes": WORKER_NOTES},
              ["request_id", "title", "goal", "category", "success_criteria", "result"])

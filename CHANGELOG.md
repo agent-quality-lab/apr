@@ -1,5 +1,11 @@
 # APR changelog
 
+## 0.3.1 (local preview)
+
+- Separate user messages from completed execution turns and explain tool calls with counts.
+- Expand the worker count to see new and reused Codex and Claude Code agents, visible Droid and Amp launches, and labeled assignment summaries.
+- Keep worker details in optional local measurements and preserve earlier cards and the OmniMarket v1 format.
+
 ## 0.3.0
 
 - Install APR directly from GitHub in Codex or Claude Code. The package now contains its full standalone runtime and local browser form.
