@@ -1,9 +1,13 @@
 ---
 name: apr-inline
-description: Use APR when the person asks to rate this task, review this agent's performance, or reopen their APR card. An ordinary code review does not request an APR rating.
+description: Open the inline APR card when the entire message is “APR” or the person asks to rate this task, review this agent's performance, or reopen their APR card. An ordinary code review does not request an APR rating.
 ---
 
-Use APR on request only. Use the bundled apr_inline server and never create a duplicate on a legacy or OmniNode server. If there is an existing APR card for the same delivery, call show_review with its task_id. Respect an existing OmniNode link.
+Use APR on request only. Treat a standalone “APR” as “Rate this task”. Always use the plugin card in the chat.
+
+If the required APR tool is missing or the card cannot be displayed, stop. Briefly explain that the inline tool is unavailable and suggest starting a new chat with APR enabled. Never open a browser, share a link, run a command, call a server directly, or switch to a legacy rating tool. Do not create a replacement task.
+
+Use the bundled apr_inline server and never create a duplicate on a legacy or OmniNode server. If there is an existing APR card for the same delivery, call show_review with its task_id. Respect an existing OmniNode link.
 
 For “Rate this task”, call review_task ONCE. Supply a fresh unique request_id, a short title, the user's goal and testable success_criteria, a concise result including gaps, category, and the actual runtime. Use the current conversation only. Reuse identical arguments on a transport retry. Do not include credentials, raw transcripts, unrelated data or file contents. No preliminary shell commands, transcript lookups, or model guesses.
 
@@ -13,4 +17,4 @@ When workers helped, include worker_notes with one short sentence per distinct w
 
 If the user requests tracking before starting work, use start_task with the initial goal, success criteria and unique request_id, then finish_task with a unique event_id and show_review using the same task_id. Do not call review_task again.
 
-Only the person chooses scores, saves or skips. Never retrieve the hidden ticket or submit a review yourself. Keep the reply to the card brief. Do not repeat a launcher link, instructions, or task ID unless the host returns text-only mode or the user reports a missing card. In that case use the launcher command returned by the tool. If needed, run local_review.py from this plugin with Python 3.11+ and the --task ID option. A stale card needs a fresh show_review.
+Only the person chooses scores, saves or skips. Never retrieve the hidden ticket or submit a review yourself. Keep the reply to the card brief. A stale card needs a fresh show_review.

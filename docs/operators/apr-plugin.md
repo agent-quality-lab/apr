@@ -17,7 +17,7 @@ The Codex catalog at `.agents/plugins/marketplace.json` and the Claude Code cata
 | Codex | `codex plugin marketplace upgrade apr-local` | `codex plugin add apr-inline@apr-local` |
 | Claude Code | `claude plugin marketplace update apr-local` | `claude plugin update apr-inline@apr-local --scope user` |
 
-A direct GitHub install uses the client's Python 3.11+ on PATH. The browser fallback command returned by the server uses the installed plugin's own launcher. From a checkout you can also run `python3 -I -B plugins/apr/local_review.py`.
+Codex launches `python3` from PATH with `-I -B ./server.py`. Keep the bare executable name in `mcp.json`. An absolute interpreter path can leave the plugin enabled while Codex rejects the MCP server. The local installer pins the interpreter separately in Claude Code’s `.mcp.json` and the Claude Desktop registration. Use Python 3.11+.
 
 For GitHub installs, run `python3 -I -B install.py settings --telemetry` from a clean checkout to enable local measurements, or `python3 -I -B install.py settings --no-telemetry` to disable them. Settings mode also supports `--data-dir` for existing custom stores. It leaves client registrations and caches alone.
 
@@ -26,7 +26,7 @@ For GitHub installs, run `python3 -I -B install.py settings --telemetry` from a 
 - Leave previous installations in place until you have checked saved reviews. The installer accepts the known local trial and its own public bundle. It stops on unknown marketplace locations and conflicting Desktop entries. Check which installation owns a conflict before changing it.
 - Use the same stable Python interpreter for repeat installations. The installer checks the installed file inventory and refuses to overwrite local edits. Registration runs separately for each client. If one fails, completed registrations and the checked bundle stay in place. Fix the reported cause and rerun the same command.
 - Existing browser links still use the [legacy service](local-mcp.md). Keep its source path and settings. Use the plugin's `show_review` for an existing task ID. Avoid creating a second task for the same work.
-- Run `~/.local/share/apr-plugin/bundle/review` to check prior reviews. The launcher lists finished tasks. It opens a local page with a temporary access key. Keep that URL private. If a chat already loaded older tools, start a fresh session.
+- In a new chat, say “APR” after a completed task. If the card tool is missing, stop. Check for `review_task` and `show_review` on `apr_inline` in the host. Never use a browser or shell command to rate a task.
 
 ## Data selection
 
@@ -56,7 +56,7 @@ APR stores up to 64 worker entries in a local measurement file. Never include pr
 
 Standalone maps v1 `goal_met`, `run_overall` and `failure_reasons` to the existing APR `completion`, `overall` and `gap_reasons` fields. Usage measurements stay outside the shared v1 schema. The native adapter accepts an existing OmniMarket store via `Native.from_store`. Native submissions require all four ratings. Standalone requires the overall score and accepts the other ratings when provided.
 
-For an isolated native server, use an interpreter with the OmniMarket APR models available and run `APR_INLINE_BACKEND=native python3 -I -B plugins/apr/server.py`. Its store is under `$APR_INLINE_HOME/native` (default `~/.apr-inline/native`). Use `python3 -I -B local_review.py --native --task ID` with the same interpreter and home for the browser form. This mode does not synchronize or import standalone data.
+For an isolated native server, use an interpreter with the OmniMarket APR models available and run `APR_INLINE_BACKEND=native python3 -I -B plugins/apr/server.py`. Its store is under `$APR_INLINE_HOME/native` (default `~/.apr-inline/native`). Use `show_review` in an interactive client with the same interpreter and home. This mode does not synchronize or import standalone data.
 
 ## Verification from source
 

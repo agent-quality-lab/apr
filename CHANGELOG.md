@@ -1,5 +1,11 @@
 # APR changelog
 
+## 0.3.2 (local preview)
+
+- Fix Codex MCP discovery after local installation. Test card registration through the Codex app server.
+- Recognize “APR” as a request to review the completed task in chat. Stop if the inline card is unavailable.
+- Keep the standalone developer preview outside the installed plugin.
+
 ## 0.3.1 (local preview)
 
 - Separate user messages from completed execution turns and explain tool calls with counts.

@@ -1,6 +1,6 @@
 # APR · Agent Performance Review
 
-After a task, say **“Rate this task.”** Compare your goal with what the agent delivered, check how long it took, and save a private rating. APR shows a review card in clients that support MCP Apps and includes a local browser form for other clients.
+After a task, say **“APR”** or **“Rate this task.”** Compare your goal with what the agent delivered, check how long it took, and save a private rating. APR opens reviews only inside the chat. If a client cannot display an interactive card, APR stops and explains what’s missing.
 
 **Codex · Claude Code · Claude Desktop on macOS**
 APR runs locally with Python 3.11+ and SQLite. No APR account, hosted database, or remote MCP connector is required.
@@ -61,6 +61,6 @@ In **Success criteria and run details**, expand **Tool calls** to see what the a
 
 To enable local timing after a direct install, run `python3 -I -B install.py settings --telemetry` from a checkout of this repo. Use `--no-telemetry` to turn it off. The settings command does not register plugins. Measurements require a matching local Codex or Claude Code session with usable timestamps. APR keeps aggregate measurements separate from reviews.
 
-The plugin opens existing public and trial SQLite histories in place. To browse previous reviews, run `python3 -I -B local_review.py` from the repository or `~/.local/share/apr-plugin/bundle/review` with the local installer. Use `--demo` for temporary samples.
+The plugin opens existing public and trial SQLite histories in place. To reopen an existing review, ask APR to show the saved card using its task ID.
 
 [Plugin and storage guide](docs/operators/apr-plugin.md) · [Legacy browser service](docs/operators/local-mcp.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

@@ -358,5 +358,5 @@ if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.3.1'},app
   new ResizeObserver(resize).observe(document.querySelector('main'));resize();
 }).catch(legacyData);
 setTimeout(legacyData,900);
-setTimeout(()=>{if(!card)el('loading').textContent='This host did not provide a review card. Open the task with the local APR launcher.'},5000);
+setTimeout(()=>{if(!card)el('loading').textContent='This host did not provide a review card. Start a fresh chat with APR enabled and reopen the existing review.'},5000);
 </script></html>

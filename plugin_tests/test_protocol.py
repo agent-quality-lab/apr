@@ -228,8 +228,14 @@ class ProtocolTest(unittest.TestCase):
     def test_text_only_host_gets_no_ticket(self):
         task = self.finished_task()
         self.server.request("initialize", {"clientInfo":{"name":"plain-client"}, "capabilities":{}})
-        response = self.ok("show_review", {"task_id": task})
-        self.assertNotIn("_meta", response)
+        for method, args in (("show_review", {"task_id": task}),
+                             ("review_task", dict(request_id="plain", title="Test", goal=GOAL,
+                                category="coding", success_criteria=["Check"], result=RESULT))):
+            response = self.err(method, args)
+            self.assertNotIn("_meta", response)
+            self.assertNotIn("structuredContent", response)
+            self.assertIn("inline", response["content"][0]["text"])
+            self.assertNotIn("local_review", str(response))
         available = self.server.request("tools/list")["result"]["tools"]
         self.assertNotIn("submit_review", [t["name"] for t in available])
 

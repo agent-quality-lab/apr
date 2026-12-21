@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
 import sys
@@ -24,7 +23,7 @@ CORE = ("review_schema.py", "review_store.py", "task_schema.py", "task_store.py"
         "desktop_resources.py", "inspector_schema.py", "codex_context.py")
 PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
           "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
-          "local_review.py", "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
+          "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
           "usage.py", "telemetry.py", "workers.py")
 
 
@@ -65,20 +64,20 @@ def assemble(stage):
         else:
             entry["source"] = "./plugin"
         path.write_text(json.dumps(catalog, indent=2) + "\n")
-    for file in ("mcp.json", ".mcp.json"):
-        path = stage / "plugin" / file
-        config = json.loads(path.read_text())
-        config["mcpServers"]["apr_inline"]["command"] = sys.executable
-        path.write_text(json.dumps(config, indent=2) + "\n")
-    launcher = stage / "review"
-    launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) +
-                        ' -I -B "$(dirname "$0")/plugin/local_review.py" "$@"\n')
-    launcher.chmod(0o700)
+    # Codex requires a bare command or a contained ./ path. Preserve mcp.json
+    # verbatim. Only Claude Code uses the installer's absolute interpreter.
+    path = stage / "plugin/.mcp.json"
+    config = json.loads(path.read_text())
+    config["mcpServers"]["apr_inline"]["command"] = sys.executable
+    path.write_text(json.dumps(config, indent=2) + "\n")
     (stage / ".apr-bundle.json").write_text(json.dumps(inventory(stage), sort_keys=True))
 
 
 def check_server(plugin):
     """Check an actual stdio round trip without opening an existing database."""
+    codex = json.loads((plugin / "mcp.json").read_text())["mcpServers"]["apr_inline"]
+    if codex["command"] != "python3" or codex["args"] != ["-I", "-B", "./server.py"]:
+        raise ValueError("Unexpected Codex APR launch command")
     requests = [("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "apr-check"},
                   "capabilities": {"extensions": {"io.modelcontextprotocol/ui": {}}}}),
                 ("tools/list", {}), ("resources/list", {}),
@@ -90,7 +89,7 @@ def check_server(plugin):
                     for n, (m, p) in enumerate(requests))
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, APR_INLINE_HOME=tmp, APR_INLINE_BACKEND="standalone", APR_TELEMETRY="0")
-        reply = subprocess.run([sys.executable, "-I", "-B", str(plugin/"server.py")],
+        reply = subprocess.run([codex["command"], *codex["args"]], cwd=plugin,
                                input=lines, env=env, capture_output=True, text=True,
                                timeout=20, check=True)
     results = [json.loads(line)["result"] for line in reply.stdout.splitlines()]

@@ -2,7 +2,6 @@
 import json
 import os
 import secrets
-import shlex
 import sys
 import time
 from datetime import datetime, timezone
@@ -15,10 +14,12 @@ from contracts import START, FINISH, TASK, SUBMIT, REVIEW, SCORES, obj, validate
 from telemetry import Measurements, measure
 from workers import annotate
 
-URI = "ui://apr/review-v5.html"
+URI = "ui://apr/review-v6.html"
+NO_UI = ("APR needs the inline plugin UI. Start a fresh chat with APR enabled in a client "
+         "that supports interactive cards. Stop here. Do not open an external form or run commands.")
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -31,7 +32,7 @@ def tool(name, description, schema, read=False, meta=None):
 
 
 TOOLS = [
-    tool("review_task", "When a person asks to rate this task, use APR once to open the review card. "
+    tool("review_task", "When the user says APR alone or asks to rate this task, open the APR card in chat once. "
          "Summarize the task in this conversation, including gaps. Use a unique request_id per delivery. "
          "Include only known model and tools in run_details. Measurements default to the previous "
          "completed turn. Include worker_notes for delegated assignments, including reused agents and external workers. Never submit scores. Reopen an existing card with show_review.",
@@ -93,14 +94,12 @@ class App:
         self.client = ""
 
     def show(self, task_id):
+        if not self.inline:
+            return response(NO_UI, error=True)
         card = self.backend.get(task_id)
         if not card or card["status"] == "in_progress":
             return response("Finish the task before opening its review.", error=True)
         task_id = card["task_id"]
-        if not self.inline:
-            launcher = shlex.join(["python3", "-I", "-B", str(ROOT / "local_review.py"),
-                                   *(["--native"] if self.mode == "native" else []), "--task", task_id])
-            return response("Open the local APR form with " + launcher, summary(card))
         fields = ("title", "goal", "success_criteria", "runtime", "baseline_missing", "baseline_source",
                   "result", "run_details", "review")
         view = {**summary(card), **{k: card.get(k) for k in fields}, "mode": self.mode}
@@ -167,6 +166,8 @@ class App:
 
     def call(self, name, args, meta=None):
         invoked_at = datetime.now(timezone.utc)
+        if not self.inline and name in ("review_task", "show_review", "submit_review"):
+            return response(NO_UI, error=True)
         if name not in SCHEMAS:
             return response("Unknown APR tool.", error=True)
         try:
@@ -212,9 +213,9 @@ class App:
             return dict(protocolVersion=version if version in VERSIONS else VERSIONS[0],
                         capabilities={"tools": {}, "resources": {}},
                         serverInfo={"name": "apr", "title": "APR", "version": VERSION},
-                        instructions="When explicitly asked to rate this task, call review_task once. "
+                        instructions="For APR alone or a request to rate this task, call review_task once in chat. "
                         "Use show_review for a prior card. Only the person rates the work. "
-                        "Do not repeat fallback instructions unless the card is unavailable.")
+                        "If the inline card is unavailable, stop. Never open a browser or run a command.")
         if method == "ping":
             return {}
         if method == "tools/list":
@@ -228,7 +229,7 @@ class App:
             return {"resourceTemplates": []}
         if method == "resources/read":
             # Existing conversations can still request the first card URI.
-            if params.get("uri") not in (URI, "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+            if params.get("uri") not in (URI, "ui://apr/review-v5.html", "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
                 raise ValueError
             ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
             return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},
