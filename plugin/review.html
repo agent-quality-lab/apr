@@ -250,7 +250,7 @@ function legacyData(){
   }
 }
 window.addEventListener('openai:set_globals',legacyData);
-if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.2.1'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
+if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.2.2'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
   context(h?.hostContext);
   post({method:'ui/notifications/initialized',params:{}});
   new ResizeObserver(resize).observe(document.querySelector('main'));resize();

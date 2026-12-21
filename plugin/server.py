@@ -15,7 +15,7 @@ from telemetry import Measurements, measure
 URI = "ui://apr/review-v3.html"
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
