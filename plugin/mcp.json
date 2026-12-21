@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "apr_inline": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [
+        "-I",
+        "-B",
+        "./server.py"
+      ]
+    }
+  }
+}

@@ -1,0 +1,111 @@
+"""Optional on-request measurements. Never select a session by modification time."""
+import hashlib
+import json
+import math
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from usage import collect
+from settings import measurements_enabled
+
+SESSION = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+LABEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}")
+COUNTERS = ("turns", "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens",
+            "cache_creation_tokens", "reasoning_output_tokens", "duration_ms", "tool_calls", "subagent_calls", "retry_events")
+
+
+def _session(root, pattern, identity):
+    if not isinstance(identity, str) or not SESSION.fullmatch(identity):
+        return None
+    root = root.resolve(strict=True)
+    matches = list(root.glob(pattern.format(identity)))
+    if len(matches) != 1:
+        return None
+    candidate = matches[0]
+    if (candidate.resolve() != candidate or not candidate.is_file()
+            or candidate.stat().st_uid != os.getuid()):
+        return None
+    return candidate
+
+
+def _label(value):
+    return (isinstance(value, str) and LABEL.fullmatch(value)
+            and not value.lower().startswith(("sk-", "ghp_", "xox", "github_pat_", "eyj")))
+
+
+def _clean(values):
+    data = {k: values[k] for k in COUNTERS if type(values.get(k)) in (int, float)
+            and 0 <= values[k] <= 2**53-1 and math.isfinite(values[k])}
+    for key in ("models", "tools"):
+        names = [s for s in values.get(key, []) if _label(s)]
+        if names:
+            data[key] = names[:64]
+    if _label(values.get("effort")):
+        data["effort"] = values["effort"]
+    return data
+
+
+def measure(client, meta, turns):
+    """Accept identity from the host transport only, never from tool arguments."""
+    if not turns or not measurements_enabled():
+        return {}
+    try:
+        if client == "codex-mcp-client":
+            source = "codex"
+            root = Path(os.environ.get("CODEX_HOME", Path.home()/".codex"))
+            path = _session(root/"sessions", "*/*/*/rollout-*-{}.jsonl", meta.get("threadId"))
+        elif os.environ.get("CLAUDE_CODE_SESSION_ID") and client in ("claude-code", "claude-cli"):
+            source = "claude-code"
+            root = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home()/".claude"))
+            path = _session(root/"projects", "*/{}.jsonl", os.environ["CLAUDE_CODE_SESSION_ID"])
+        else:
+            return {}
+        if not path:
+            return {}
+        raw = collect(path, source, turns, require_open=True)
+        if not raw:
+            return {}
+        return dict(_clean(raw), source=source, scope=raw["scope"])
+    except (OSError, TypeError, ValueError, OverflowError, KeyError, RecursionError, RuntimeError):
+        return {}
+
+
+class Measurements:
+    """Store numeric and label aggregates alongside the store, outside the v1 schema."""
+    def __init__(self, directory):
+        self.directory = directory / "measurements"
+
+    def _file(self, task_id):
+        if self.directory.is_symlink():
+            raise ValueError("Invalid measurements directory")
+        return self.directory / (hashlib.sha256(task_id.encode()).hexdigest() + ".json")
+
+    def record(self, task_id, data):
+        if not data:
+            return
+        try:
+            dest = self._file(task_id)
+            self.directory.mkdir(mode=0o700, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=self.directory, delete=False, mode="w") as f:
+                name = f.name
+                json.dump(data, f, allow_nan=False)
+            try:
+                os.link(name, dest)  # A retry cannot replace the original measurement.
+            finally:
+                os.unlink(name)
+        except (OSError, ValueError):
+            pass  # A missing measurement must never lose a review.
+
+    def read(self, task_id):
+        try:
+            path = self._file(task_id)
+            if path.is_symlink() or path.stat().st_size > 32768:
+                return None
+            data = json.loads(path.read_text())
+            if (data["source"] in ("codex","claude-code") and data["scope"] in ("turn","task")):
+                return dict(_clean(data), source=data["source"], scope=data["scope"])
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            pass
+        return None

@@ -15,3 +15,5 @@ startup.lock
 init.lock
 service.log
 backups/
+measurements/
+.apr-backups/
