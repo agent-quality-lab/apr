@@ -9,59 +9,39 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from apr_core.review_store import check_database, history_version
-from apr_core.task_store import legacy_tasks
+from apr_core.review_store import DATABASE, INIT_LOCK_NAME, check_database, check_schema
+from apr_core.task_store import project
 from contracts import SCORES
-from standalone import Standalone
-from storage import store_paths
-
-
-FIELDS = ("task_id", "request_id", "title", "goal", "success_criteria", "category",
-          "runtime", "baseline_source", "baseline_missing", "parent_task_id",
-          "status", "revision", "result", "run_details", "review", "created_at", "updated_at")
+from storage import data_directory
 
 
 def records(directory):
     """One consistent read snapshot. No schema creation, backfill or telemetry reads."""
-    db = check_database(directory, "reviews.db")
+    db = check_database(directory, DATABASE)
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
         conn.execute("BEGIN")
-        version = history_version(conn)
+        check_schema(conn)
         conn.row_factory = sqlite3.Row
-        has_tasks = version >= 4
-        for task in legacy_tasks(conn, has_tasks=has_tasks):
-            if not task["review"]:
-                raise ValueError("Missing legacy review")
-            yield project(task, task["task_id"], 0)
-        if not has_tasks:
-            return
-        if conn.execute("PRAGMA foreign_key_check(task_reviews)").fetchone():
-            raise ValueError("Orphaned review")
-        for key, request, raw, rating in conn.execute(
-            "SELECT t.task_id, t.request_id, t.task_json, r.review_json FROM task_records t "
-            "LEFT JOIN task_reviews r USING(task_id) ORDER BY t.task_id"
-        ):
-            task = json.loads(raw)
-            if (key != task["task_id"] or task["review"] != (json.loads(rating) if rating else None)
-                    or (task["status"] == "reviewed") != bool(rating)):
-                raise ValueError("Inconsistent review")
-            skips = sum(e.get("source") == "user-stated" and e.get("kind") == "milestone"
-                        and e.get("event_id", "").startswith("skip:")
-                        and e.get("data") == {"review_skipped": True, "rubric_version": "v1"}
-                        for e in task["evidence"])
-            if not rating and not skips:
-                continue
-            yield project(task, request, skips)
+        if conn.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("Missing task or delivery")
+        # A new delivery can supersede a skipped one. Until a human rates it,
+        # export only the last delivery that actually received feedback.
+        for row in conn.execute("""
+            SELECT t.task_id, t.request_id, t.baseline, t.created_at, t.review, d.payload,
+                   CASE WHEN t.review IS NULL THEN s.revision ELSE t.revision END AS revision,
+                   CASE WHEN t.review IS NULL THEN s.recorded_at ELSE t.updated_at END AS updated_at,
+                   (SELECT count(*) FROM skips WHERE task_id=t.task_id) AS skip_count
+            FROM tasks t
+            LEFT JOIN skips s ON s.task_id=t.task_id AND t.review IS NULL
+                AND s.revision=(SELECT max(revision) FROM skips WHERE task_id=t.task_id)
+            JOIN deliveries d ON d.task_id=t.task_id AND d.event_id=coalesce(s.event_id,t.current_event)
+            WHERE t.review IS NOT NULL OR s.event_id IS NOT NULL
+            ORDER BY t.task_id
+        """):
+            yield project(row)
 
 
-def project(task, request, skips):
-    task = Standalone.project(task)
-    row = {field: task.get(field) for field in FIELDS}
-    row.update(request_id=request, skip_count=skips)
-    return row
-
-
-def export(out, source, *, omnimarket=False):
+def export(out, *, omnimarket=False):
     """Publish a complete file exclusively. Never infer a missing human score."""
     if omnimarket:
         from omnimarket.models.agent_performance_review.model_agent_performance_review_records import (
@@ -70,7 +50,7 @@ def export(out, source, *, omnimarket=False):
         from pydantic import ValidationError
 
     written = excluded = 0
-    directory = store_paths()[source]
+    directory = data_directory()
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "reviews.jsonl"
         with stage.open("x", encoding="utf-8") as stream:
@@ -84,7 +64,7 @@ def export(out, source, *, omnimarket=False):
                         continue
                 else:
                     scores = (row["review"] or {}).get("ratings", {})
-                    row.update(schema_version="apr.eval.v1", store=source,
+                    row.update(schema_version="apr.eval.v1", store="standalone",
                                missing_ratings=[k for k in SCORES if k not in scores])
                     line = json.dumps(row, ensure_ascii=False, allow_nan=False)
                 stream.write(line + "\n")
@@ -98,11 +78,11 @@ def export(out, source, *, omnimarket=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--store", choices=("public", "trial", "native"), required=True)
+    parser.add_argument("--store", choices=("standalone", "native"), default="standalone")
     parser.add_argument("--omnimarket", action="store_true", help="Only OmniMarket v1 compatible rows")
     args = parser.parse_args()
     try:
-        if args.out.name.startswith(("reviews.db", "agent_performance_review.sqlite", "init.lock")):
+        if args.out.name.startswith((DATABASE, "agent_performance_review.sqlite", INIT_LOCK_NAME)):
             parser.error("Choose a separate export file.")
         if args.store == "native":
             from native import Native, native_directory
@@ -117,7 +97,7 @@ def main():
                 parser.error("OmniMarket could not export the selected native store.")
             print("Exported native OmniMarket v1 records.")
             return
-        written, excluded = export(args.out, args.store, omnimarket=args.omnimarket)
+        written, excluded = export(args.out, omnimarket=args.omnimarket)
     except ImportError:
         parser.error("Use an interpreter with the OmniMarket APR models installed.")
     except FileExistsError:

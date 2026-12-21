@@ -32,14 +32,12 @@ class ClaudeInstallerTests(unittest.TestCase):
             "plugins": [{"name": "apr-inline", "source": "./plugin"}]}))
         self.config = self.home / "Library/Application Support/Claude/claude_desktop_config.json"
 
-    def test_trial_upgrade_and_backup(self):
+    def test_install_and_backup(self):
         self.config.parent.mkdir(parents=True)
-        trial = {"command": "/opt/homebrew/opt/python@3.14/bin/python3.14", "args": ["-I", "-B", str(self.home / "Developer/apr-inline-local/plugin/server.py")],
-                 "env": {"APR_TELEMETRY": "1", "APR_DESKTOP": "claude"}}
-        old = {"mcpServers": {"APR": trial, "other": {"command": "ok"}}, "theme": "blue"}
+        old = {"mcpServers": {"other": {"command": "ok"}}, "theme": "blue"}
         before = json.dumps(old).encode()
         self.config.write_bytes(before)
-        self.assertEqual(install_claude.install_desktop(self.bundle), "upgraded")
+        self.assertEqual(install_claude.install_desktop(self.bundle), "installed")
         updated = json.loads(self.config.read_text())
         self.assertEqual(updated["mcpServers"]["other"], old["mcpServers"]["other"])
         self.assertEqual(updated["theme"], "blue")

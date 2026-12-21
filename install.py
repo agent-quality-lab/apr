@@ -24,7 +24,7 @@ SOURCE = ROOT / "plugins/apr"
 CORE = ("review_store.py", "task_schema.py", "task_store.py")
 PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
           "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
-          "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
+          "storage.py", "contracts.py", "settings.py", "native.py",
           "usage.py", "telemetry.py", "workers.py", "export_reviews.py")
 
 
@@ -53,8 +53,7 @@ def assemble(stage):
     for item in CORE:
         copy(SOURCE / "apr_core" / item, stage / "plugin/apr_core" / item)
     copy(ROOT / "LICENSE", stage / "plugin/LICENSE")
-    # Use the same catalogs as GitHub, retaining the installed bundle's
-    # historical path so existing Desktop configurations keep working.
+    # Resolve both catalogs relative to the installed bundle.
     for file in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
         path = stage / file
         copy(ROOT / file, path)
@@ -111,13 +110,13 @@ def configure(base, args):
         prefs["telemetry"] = args.telemetry
     if args.data_dir:
         location = Path(args.data_dir).expanduser()
-        from plugins.apr.apr_core.review_store import check_database, history_version
+        from plugins.apr.apr_core.review_store import DATABASE, check_database, check_schema
         try:
-            db = check_database(location, "reviews.db")
+            db = check_database(location, DATABASE)
             if location.resolve().is_relative_to((base / "bundle").resolve()):
                 raise ValueError("Managed plugin directory")
             with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
-                history_version(conn)
+                check_schema(conn)
         except (OSError, ValueError, sqlite3.Error):
             raise ValueError("--data-dir requires a private, absolute APR history directory "
                              "outside the installed bundle") from None
@@ -196,7 +195,7 @@ def install(args):
             print(host, status)
     finally:
         os.close(lock)
-    print("APR local server verified. Reviews and old links remain in place.")
+    print("APR local server verified. Plugin storage is ready.")
     print("Local measurements:", "enabled" if prefs.get("telemetry") else "off")
     print("Start a new session. Fully restart Claude Desktop if updated. Say “Rate this task”.")
 
@@ -206,7 +205,7 @@ def main():
     parser.add_argument("hosts", nargs="+", choices=(*INSTALLERS, "settings"))
     parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=None,
                         help="Opt in or out of local usage measurement on requested reviews")
-    parser.add_argument("--data-dir", help="Select a previously customized public APR database directory")
+    parser.add_argument("--data-dir", help="Select an existing APR plugin database directory")
     args = parser.parse_args()
     if sys.version_info < (3, 11) or sys.platform not in ("darwin", "linux"):
         parser.error("Use Python 3.11+ on macOS or Linux")

@@ -247,8 +247,7 @@ class App:
         if method == "resources/templates/list":
             return {"resourceTemplates": []}
         if method == "resources/read":
-            # Existing conversations can still request the first card URI.
-            if params.get("uri") not in (URI, "ui://apr/review-v6.html", "ui://apr/review-v5.html", "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+            if params.get("uri") != URI:
                 raise ValueError
             ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
             return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},

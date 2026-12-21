@@ -1,143 +1,47 @@
-"""Private SQLite storage for the APR plugin, including prior schema versions."""
+"""Private local SQLite database for the APR plugin."""
 import errno
 import fcntl
-import json
 import os
 import sqlite3
 import stat
 import threading
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-MIGRATION_1 = """
-CREATE TABLE IF NOT EXISTS schema_migrations (
-    version INTEGER PRIMARY KEY,
-    applied_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS jobs (
-    review_id TEXT PRIMARY KEY,
-    job_token TEXT UNIQUE NOT NULL,
-    snapshot TEXT NOT NULL,
-    revision INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'pending',
-    saved_snapshot TEXT,
-    saved_full TEXT,
-    saved_at TEXT,
-    updated_at TEXT NOT NULL
-);
-"""
-
-MIGRATION_2 = """
-CREATE TABLE IF NOT EXISTS import_provenance (
-    source_digest TEXT NOT NULL,
-    review_id TEXT NOT NULL,
-    recorded_at TEXT NOT NULL,
-    imported_at TEXT NOT NULL,
-    PRIMARY KEY (source_digest, review_id)
-);
-"""
-
-MIGRATION_3 = """
-CREATE TABLE IF NOT EXISTS runtime_bindings (
-    runtime TEXT NOT NULL,
-    installation_key TEXT NOT NULL,
-    native_chat_key TEXT NOT NULL,
-    identity_source TEXT NOT NULL,
-    review_id TEXT NOT NULL UNIQUE REFERENCES jobs(review_id),
-    first_seen_at TEXT NOT NULL,
-    last_seen_at TEXT NOT NULL,
-    start_source TEXT NOT NULL,
-    adapter_version TEXT NOT NULL,
-    PRIMARY KEY (runtime, installation_key, native_chat_key)
-);
-CREATE TABLE IF NOT EXISTS runtime_events (
-    event_key TEXT PRIMARY KEY,
-    review_id TEXT NOT NULL REFERENCES jobs(review_id),
-    turn_key TEXT,
-    kind TEXT NOT NULL,
-    observed_at_utc TEXT NOT NULL,
-    observed_monotonic_ns INTEGER NOT NULL,
-    clock_epoch TEXT,
-    model_slug TEXT,
-    safe_tool_category TEXT,
-    tool_key TEXT,
-    source TEXT,
-    adapter_version TEXT NOT NULL,
-    schema_version INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS runtime_events_review_turn
-    ON runtime_events(review_id, turn_key, kind);
-CREATE TABLE IF NOT EXISTS runtime_turns (
-    review_id TEXT NOT NULL REFERENCES jobs(review_id),
-    turn_key TEXT NOT NULL,
-    first_observed_at TEXT,
-    terminal_observed_at TEXT,
-    terminal_kind TEXT,
-    first_model TEXT,
-    last_model TEXT,
-    coverage TEXT NOT NULL,
-    PRIMARY KEY (review_id, turn_key)
-);
-CREATE TABLE IF NOT EXISTS runtime_metadata (
-    key TEXT PRIMARY KEY,
-    value BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS runtime_gaps (
-    review_id TEXT NOT NULL REFERENCES jobs(review_id),
-    gap_key TEXT NOT NULL,
-    count INTEGER NOT NULL DEFAULT 1,
-    last_seen_at TEXT NOT NULL,
-    PRIMARY KEY (review_id, gap_key)
-);
-CREATE TABLE IF NOT EXISTS runtime_rating_evidence (
-    review_id TEXT PRIMARY KEY REFERENCES jobs(review_id),
-    captured_at TEXT NOT NULL,
-    event_count INTEGER NOT NULL,
-    projection_json TEXT NOT NULL
-);
-"""
-
-MIGRATION_4 = """
-CREATE TABLE IF NOT EXISTS task_records (
-    task_id TEXT PRIMARY KEY,
-    request_id TEXT UNIQUE NOT NULL,
-    task_json TEXT NOT NULL,
+DATABASE = "apr-plugin.sqlite"
+SCHEMA_VERSION = 1
+SCHEMA = """
+BEGIN IMMEDIATE;
+CREATE TABLE tasks (
+    task_id TEXT PRIMARY KEY NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    baseline TEXT NOT NULL CHECK(json_valid(baseline)),
+    current_event TEXT,
+    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
+    review TEXT CHECK(review IS NULL OR (current_event IS NOT NULL AND json_valid(review))),
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (task_id, current_event) REFERENCES deliveries(task_id, event_id)
 );
-CREATE TABLE IF NOT EXISTS task_events (
-    task_id TEXT NOT NULL REFERENCES task_records(task_id),
+CREATE TABLE deliveries (
+    task_id TEXT NOT NULL REFERENCES tasks(task_id),
     event_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    source TEXT NOT NULL,
-    payload_json TEXT NOT NULL,
+    payload TEXT NOT NULL CHECK(json_valid(payload)),
     created_at TEXT NOT NULL,
     PRIMARY KEY (task_id, event_id)
 );
-CREATE TABLE IF NOT EXISTS task_reviews (
-    task_id TEXT PRIMARY KEY REFERENCES task_records(task_id),
-    review_json TEXT NOT NULL,
-    recorded_at TEXT NOT NULL
+CREATE TABLE skips (
+    task_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, revision),
+    FOREIGN KEY (task_id, event_id) REFERENCES deliveries(task_id, event_id)
 );
-CREATE TABLE IF NOT EXISTS task_share_previews (
-    preview_id TEXT PRIMARY KEY,
-    task_id TEXT NOT NULL REFERENCES task_records(task_id),
-    payload_json TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS task_setup (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    mode TEXT NOT NULL,
-    runtime TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS task_records_status ON task_records(json_extract(task_json, '$.status'));
+PRAGMA user_version=1;
+COMMIT;
 """
 
-MIGRATIONS = [(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3),
-              (4, MIGRATION_4)]
 
 class StoreError(Exception):
     pass
@@ -177,7 +81,7 @@ def ensure_private_dir(path):
 #: and close (checkpoint, close, sidefile securing) across processes and
 #: threads. Held only at those boundaries, never for normal operations.
 #: Owner-only regular file; symlinks are refused, never followed.
-INIT_LOCK_NAME = "init.lock"
+INIT_LOCK_NAME = "apr-plugin.lock"
 
 
 def _init_lock_path(data_dir):
@@ -273,7 +177,7 @@ def _secure_db_candidate(candidate):
     """Enforce 0600 on one existing database sidecar without following links.
 
     Never opens the candidate: opening and closing an extra file descriptor
-    on reviews.db/-shm releases this process's POSIX locks held by SQLite
+    on apr-plugin.sqlite/-shm releases this process's POSIX locks held by SQLite
     (SQLite howtocorrupt.html section 2.2), silently dropping the database
     lock even while another connection in this process still uses it. Only
     lstat/islink validation and by-path chmod are used here; the init.lock
@@ -327,17 +231,13 @@ def _secure_db_candidate(candidate):
             f"database path is not a regular file: {candidate}")
 
 
-def now_iso():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 class ReviewStore:
     #: SQLite sidecar files SQLite may create beside the database.
     DB_SUFFIXES = ("", "-wal", "-shm", "-journal")
 
     def __init__(self, data_dir, busy_timeout_ms=10000, init_lock_timeout=None):
         self.data_dir = Path(data_dir)
-        self.db_path = str(self.data_dir / "reviews.db")
+        self.db_path = str(self.data_dir / DATABASE)
         self._lock = threading.RLock()
         self._conn = None
         if (isinstance(busy_timeout_ms, bool) or not isinstance(busy_timeout_ms, int)
@@ -360,83 +260,37 @@ class ReviewStore:
             # Fail closed BEFORE any SQLite open: connecting first would let
             # SQLite read or create files through a symlinked target, and
             # would apply PRAGMAs/migrations before the file check runs.
-            self._check_db_files_preopen()
+            self._secure_db_files()
             new_db = not os.path.exists(self.db_path)
             if new_db and any(os.path.exists(self.db_path + s) for s in self.DB_SUFFIXES if s):
                 raise StoreError("Orphaned SQLite sidecars")
             try:
-                self._conn = sqlite3.connect(
-                    self.db_path, check_same_thread=False,
-                    isolation_level=None, timeout=busy_timeout_ms / 1000)
-            except sqlite3.Error as exc:
-                raise StoreError(
-                    f"cannot open database {self.db_path}: {exc}") from exc
-            try:
-                # Do not initialize an unrelated or newer database in place.
-                if self._conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
-                    history_version(self._conn)
-                if self._conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                self._conn = sqlite3.connect(self.db_path, check_same_thread=False,
+                                             isolation_level=None, timeout=busy_timeout_ms / 1000)
+                db = self._conn
+                db.row_factory = sqlite3.Row
+                empty = (not db.execute("SELECT 1 FROM sqlite_master").fetchone()
+                         and db.execute("PRAGMA user_version").fetchone()[0] == 0)
+                if not empty:
+                    check_schema(db)
+                if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
                     raise StoreError("APR needs SQLite WAL support")
-                self._conn.execute("PRAGMA foreign_keys=ON")
-                self._conn.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
-                self._conn.execute("PRAGMA synchronous=FULL")
-            except (sqlite3.Error, StoreError, ValueError) as exc:
-                try:
-                    self._conn.close()
-                except sqlite3.Error:
-                    pass
-                self._conn = None
-                raise StoreError(
-                    f"cannot initialize database {self.db_path}: {exc}"
-                ) from exc
-            self._conn.row_factory = sqlite3.Row
-            if new_db:
-                try:
-                    _chmod_private_nofollow(self.db_path)
-                except OSError as exc:
-                    try:
-                        self._conn.close()
-                    except sqlite3.Error:
-                        pass
-                    self._conn = None
-                    raise StoreError(
-                        f"cannot secure new database {self.db_path}: {exc}"
-                    ) from exc
-                if os.path.islink(self.db_path):
-                    try:
-                        self._conn.close()
-                    except sqlite3.Error:
-                        pass
-                    self._conn = None
-                    raise StoreError(
-                        f"refusing symlinked database file: {self.db_path}")
-            try:
-                self.apply_migrations()
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA synchronous=FULL")
+                if empty:
+                    db.executescript(SCHEMA)
+                self._secure_db_files()
                 from .task_store import TaskStore
                 self.tasks = TaskStore(self)
-                self._secure_db_files()
-            except Exception:
-                try:
-                    self._conn.close()
-                except sqlite3.Error:
-                    pass
-                self._conn = None
+            except BaseException as exc:
+                if self._conn is not None:
+                    self._conn.close()  # rolls back an interrupted schema transaction
+                    self._conn = None
+                if isinstance(exc, (sqlite3.Error, ValueError)):
+                    raise StoreError("Could not open APR plugin database") from exc
                 raise
         finally:
             _release_init_lock(lock_fd)
-
-    def _check_db_files_preopen(self):
-        """Validate every existing database sidecar before SQLite opens any.
-
-        Refuses symlinks and non-regular files, and enforces 0600 on what
-        already exists, so no SQLite call ever touches an unsafe target.
-        Only exact-path `islink` checks are used: a data directory that
-        merely lives under an aliased parent (e.g. macOS /tmp) is unaffected.
-        A sidecar that vanishes between the check and securing (SQLite
-        cleanup racing a concurrent bootstrap) is a legitimate absence.
-        """
-        for suffix in self.DB_SUFFIXES:
-            _secure_db_candidate(self.db_path + suffix)
 
     @classmethod
     def open(cls, data_dir=None, busy_timeout_ms=10000, init_lock_timeout=None):
@@ -490,76 +344,6 @@ class ReviewStore:
             if lock_fd is not None:
                 _release_init_lock(lock_fd)
 
-    # -- migrations -----------------------------------------------------
-    def migration_versions(self):
-        table = self._conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table'"
-            " AND name = 'schema_migrations'").fetchone()
-        if table is None:
-            return []
-        rows = self._conn.execute(
-            "SELECT version FROM schema_migrations ORDER BY version").fetchall()
-        return [row[0] for row in rows]
-
-    def apply_migrations(self):
-        # Version read, DDL, and version registration run inside one
-        # BEGIN IMMEDIATE write transaction using individual statements:
-        # executescript() would implicitly commit each statement under
-        # isolation_level=None, breaking atomicity. The write lock serializes
-        # concurrent first opens: the loser blocks at BEGIN, then reads the
-        # winner's committed versions and converges instead of inserting
-        # duplicate rows.
-        with self._lock:
-            try:
-                self._conn.execute("BEGIN IMMEDIATE")
-            except sqlite3.Error as exc:
-                raise StoreError(
-                    f"cannot lock database for migrations: {exc}") from exc
-            try:
-                existing = set(self.migration_versions())
-                for version, sql in MIGRATIONS:
-                    if version in existing:
-                        continue
-                    for statement in (
-                            part.strip() for part in sql.split(";")):
-                        if statement:
-                            self._conn.execute(statement)
-                    try:
-                        self._conn.execute(
-                            "INSERT INTO schema_migrations"
-                            " (version, applied_at) VALUES (?, ?)",
-                            (version, now_iso()))
-                    except sqlite3.IntegrityError as exc:
-                        # A concurrent first open committed first; converge
-                        # on the winner's schema instead of crashing.
-                        existing = set(self.migration_versions())
-                        if version in existing:
-                            continue
-                        raise StoreError(
-                            f"migration {version} conflicts with concurrent"
-                            f" schema change: {exc}") from exc
-                    existing.add(version)
-                self._conn.execute("COMMIT")
-            except StoreError:
-                try:
-                    self._conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
-                raise
-            except sqlite3.Error as exc:
-                try:
-                    self._conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
-                raise StoreError(
-                    f"migration failed; rolled back: {exc}") from exc
-            except Exception:
-                try:
-                    self._conn.execute("ROLLBACK")
-                except sqlite3.Error:
-                    pass
-                raise
-
 
 def check_database(directory, filename):
     if not directory.is_absolute() or ".." in directory.parts or directory.is_symlink():
@@ -580,14 +364,8 @@ def check_database(directory, filename):
     return db
 
 
-def history_version(conn):
-    """Validate an existing history before selecting, upgrading or exporting it."""
-    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not {"jobs", "schema_migrations"} <= tables:
-        raise ValueError("Not an APR history")
-    versions = [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    if not versions or versions != [v for v, _ in MIGRATIONS[:len(versions)]]:
-        raise ValueError("Unsupported APR schema")
-    if 4 in versions and not {"task_records", "task_events", "task_reviews"} <= tables:
-        raise ValueError("Incomplete APR database")
-    return versions[-1]
+def check_schema(conn):
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if version != SCHEMA_VERSION or not {"tasks", "deliveries", "skips"} <= tables:
+        raise ValueError("Unsupported APR plugin database")

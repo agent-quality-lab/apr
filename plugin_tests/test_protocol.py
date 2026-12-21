@@ -141,15 +141,15 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(contents[0]["mimeType"], APP_MIME)
         self.assertIn("<", contents[0]["text"])
 
-    def test_current_and_previous_cards_keep_ratings_visible(self):
+    def test_current_card_keeps_ratings_visible(self):
         tool = next(t for t in self.server.request("tools/list")["result"]["tools"] if t["name"] == "show_review")
         current = tool["_meta"]["ui"]["resourceUri"]
-        for uri in (current, "ui://apr/review-v1.html"):
-            payload = self.server.request("resources/read", {"uri": uri})["result"]["contents"][0]
-            self.assertEqual(payload["uri"], uri)
-            form = payload["text"].split('<form id="answers">')[1].split("</form>")[0]
-            self.assertIn('id="metrics"', form)
-            self.assertNotIn("<details", form)
+        self.assertIn("error", self.server.request("resources/read", {"uri": "ui://apr/unknown.html"}))
+        payload = self.server.request("resources/read", {"uri": current})["result"]["contents"][0]
+        self.assertEqual(payload["uri"], current)
+        form = payload["text"].split('<form id="answers">')[1].split("</form>")[0]
+        self.assertIn('id="metrics"', form)
+        self.assertNotIn("<details", form)
 
     def test_criteria_and_optional_scores(self):
         task_id = self.finished_task()

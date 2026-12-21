@@ -48,11 +48,29 @@ class ExportTests(unittest.TestCase):
             self.call("finish_task", task_id=task, event_id="later", result="Unrated change")
         return task
 
+    def test_skip_belongs_to_displayed_delivery_until_new_feedback(self):
+        key = self.review("skipped")
+        self.call("finish_task", task_id=key, event_id="later", result="New delivery")
+        card = self.call("show_review", task_id=key)
+        self.assertEqual(card["card"]["result"], "New delivery")
+        self.assertEqual(export(self.out), (1, 0))
+        row = json.loads(self.out.read_text())
+        self.assertEqual(row["result"], TASK["result"])
+        self.assertEqual(row["run_details"], TASK["run_details"])
+        self.assertEqual(row["revision"], 2)
+        self.call("submit_review", ticket=card["ticket"], submission={"skip": True})
+        out = self.root / "second.jsonl"
+        self.assertEqual(export(out), (1, 0))
+        row = json.loads(out.read_text())
+        self.assertEqual(row["skip_count"], 2)
+        self.assertEqual(row["result"], "New delivery")
+        self.assertEqual(row["revision"], card["card"]["revision"])
+
     def test_eval_keeps_missing_data_and_original_evidence(self):
         task = self.review("partial", {"run_overall": 2})
         skip = self.review("skipped")
         self.call("review_task", **dict(TASK, request_id="untouched"))
-        self.assertEqual(export(self.out, "public"), (2, 0))
+        self.assertEqual(export(self.out), (2, 0))
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
         data = self.out.read_text()
         rows = {r["task_id"]: r for r in map(json.loads, data.splitlines())}
@@ -68,7 +86,7 @@ class ExportTests(unittest.TestCase):
         for key in ("Unrated change", "ticket", "telemetry", "harness", "worker_notes"):
             self.assertNotIn(key, data)
         with self.assertRaises(FileExistsError):
-            export(self.out, "public")
+            export(self.out)
         self.assertEqual(self.out.read_text(), data)
 
     @unittest.skipUnless(find_spec("omnimarket"), "OmniMarket is optional")
@@ -79,7 +97,7 @@ class ExportTests(unittest.TestCase):
         full = self.review("full", FULL)
         skipped = self.review("skip")
         self.review("partial", {"run_overall": 4})
-        self.assertEqual(export(self.out, "public", omnimarket=True), (2, 1))
+        self.assertEqual(export(self.out, omnimarket=True), (2, 1))
         rows = {r.task_id: r for r in map(Line.model_validate_json, self.out.read_text().splitlines())}
         self.assertEqual(rows[full].review.ratings.model_dump(), FULL)
         self.assertEqual(rows[full].request_id, "full")
@@ -91,9 +109,9 @@ class ExportTests(unittest.TestCase):
     def test_corrupt_record_does_not_publish_partial_file(self):
         self.review("a", FULL)
         self.review("b", FULL)
-        with sqlite3.connect(self.root / "standalone/reviews.db") as db:
-            db.execute("DELETE FROM task_reviews WHERE task_id=(SELECT max(task_id) FROM task_reviews)")
+        with sqlite3.connect(self.root / "standalone/apr-plugin.sqlite") as db:
+            db.execute("DELETE FROM deliveries WHERE task_id=(SELECT max(task_id) FROM tasks)")
         db.close()
         with self.assertRaises(ValueError):
-            export(self.out, "public")
+            export(self.out)
         self.assertFalse(self.out.exists())

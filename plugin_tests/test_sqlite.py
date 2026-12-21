@@ -8,9 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from apr_core.review_store import MIGRATIONS, ReviewStore, StoreError
+from apr_core.review_store import DATABASE, INIT_LOCK_NAME, SCHEMA, ReviewStore, StoreError
 from export_reviews import records
-from standalone import Standalone
 from storage import open_standalone
 from test_protocol import Server
 
@@ -25,7 +24,7 @@ class SQLiteTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.directory = self.home / "standalone"
-        self.db = self.directory / "reviews.db"
+        self.db = self.directory / DATABASE
 
     def client(self):
         client = Server(str(self.home))
@@ -57,65 +56,48 @@ class SQLiteTests(unittest.TestCase):
             self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             self.assertEqual(conn.execute("PRAGMA synchronous").fetchone()[0], 2)
             self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
-            row = store.tasks.get_task(ids.pop())
-            self.assertEqual(row["review"]["ratings"]["overall"], winners[0])
-            self.assertEqual(len(row["evidence"]), 1)
+            row = store.tasks.get(ids.pop())
+            self.assertEqual(row["review"]["ratings"]["run_overall"], winners[0])
+            self.assertEqual(conn.execute("SELECT count(*) FROM deliveries").fetchone()[0], 1)
             self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
             for path in self.directory.iterdir():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_one_call_rollback_and_retry(self):
-        backend = Standalone(self.directory)
+        backend = ReviewStore.open(self.directory).tasks
         self.addCleanup(backend.store.close)
         start = TASK.copy()
         finish = dict(result=start.pop("result"), event_id="same")
-        with patch.object(backend.tasks, "finish_task", side_effect=sqlite3.OperationalError("full")):
+        with patch.object(backend, "_finish", side_effect=sqlite3.OperationalError("full")):
             with self.assertRaises(sqlite3.OperationalError):
                 backend.record_delivery(start, finish)
-        self.assertEqual(backend.list_tasks(), [])
+        self.assertEqual(backend.db.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
         task, first = backend.record_delivery(start, finish)
         self.assertTrue(first)
         replay, first = backend.record_delivery(start, finish)
         self.assertFalse(first)
         self.assertEqual(replay, task)
 
-    def test_migration_rollback_then_upgrade(self):
-        self.directory.mkdir(mode=0o700)
-        conn = sqlite3.connect(self.db)
-        conn.executescript(MIGRATIONS[0][1])
-        conn.execute("INSERT INTO schema_migrations VALUES (1,'old')")
-        snapshot = json.dumps(dict(task="Earlier work", result="Saved"))
-        rating = json.dumps(dict(completion="yes", ratings={"overall": 4}))
-        conn.execute("INSERT INTO jobs VALUES ('old','local',?,1,'saved',?,?,'then','then')",
-                     (snapshot, snapshot, rating))
-        conn.commit()
-        conn.close()
-        before = list(records(self.directory))
-        self.assertEqual(before[0]["review"]["ratings"], {"run_overall": 4})
-        with patch("apr_core.review_store.MIGRATIONS", MIGRATIONS + [(5, "invalid sql")]):
+    def test_schema_rollback_then_clean_retry(self):
+        broken = SCHEMA.replace("COMMIT;", "INVALID SQL; COMMIT;")
+        with patch("apr_core.review_store.SCHEMA", broken):
             with self.assertRaises(StoreError):
                 ReviewStore.open(self.directory)
         conn = sqlite3.connect(self.db)
-        self.assertEqual(conn.execute("SELECT version FROM schema_migrations").fetchall(), [(1,)])
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0], 0)
         conn.close()
         for _ in range(2):
             with ReviewStore.open(self.directory) as store:
-                self.assertEqual(store.migration_versions(), [1, 2, 3, 4])
-                self.assertEqual(store.tasks.get_task("legacy:old")["review"]["ratings"]["overall"], 4)
-                self.assertEqual(store._conn.execute("SELECT count(*) FROM task_reviews").fetchone()[0], 1)
-
-        self.assertEqual(list(records(self.directory)), before)
-        with ReviewStore.open(self.directory) as store:
-            store._conn.execute("UPDATE jobs SET review_id='unprojected'")
-        self.assertEqual({r["task_id"] for r in records(self.directory)},
-                         {"legacy:old", "legacy:unprojected"})
+                tables = store._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                self.assertEqual({r[0] for r in tables}, {"tasks", "deliveries", "skips"})
 
     def test_reject_unsafe_paths_without_changing_permissions(self):
         target = self.home / "unrelated"
         target.write_text("preserve")
         target.chmod(0o644)
         self.directory.mkdir(mode=0o700)
-        for name in ("init.lock", "reviews.db", "reviews.db-wal", "reviews.db-shm", "reviews.db-journal"):
+        for name in (INIT_LOCK_NAME, DATABASE, DATABASE+"-wal", DATABASE+"-shm", DATABASE+"-journal"):
             path = self.directory / name
             for link in (path.symlink_to, path.hardlink_to):
                 link(target)
@@ -140,7 +122,7 @@ class SQLiteTests(unittest.TestCase):
 
     def test_future_schema_is_not_written(self):
         with ReviewStore.open(self.directory) as store:
-            store._conn.execute("INSERT INTO schema_migrations VALUES(99,'future')")
+            store._conn.execute("PRAGMA user_version=99")
         with self.assertRaises(StoreError):
             ReviewStore.open(self.directory)
 
@@ -156,28 +138,28 @@ class SQLiteTests(unittest.TestCase):
     def test_lock_timeout_then_retry(self):
         import fcntl
         self.directory.mkdir(mode=0o700)
-        with (self.directory / "init.lock").open("w") as lock:
+        with (self.directory / INIT_LOCK_NAME).open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             with self.assertRaises(StoreError):
                 ReviewStore.open(self.directory, init_lock_timeout=0.02)
         with ReviewStore.open(self.directory, init_lock_timeout=0.02) as store:
-            self.assertEqual(store.tasks.list_tasks(), [])
+            self.assertEqual(store._conn.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
 
-    def test_failed_save_rolls_back_both_copies_and_retries(self):
-        backend = Standalone(self.directory)
+    def test_failed_save_rolls_back_and_retries(self):
+        backend = ReviewStore.open(self.directory).tasks
         self.addCleanup(backend.store.close)
         start = TASK.copy()
         finish = dict(result=start.pop("result"), event_id="done")
         task, _ = backend.record_delivery(start, finish)
         conn = backend.store._conn
-        conn.execute("CREATE TEMP TRIGGER fail_save BEFORE UPDATE ON task_records "
+        conn.execute("CREATE TEMP TRIGGER fail_save AFTER UPDATE ON tasks "
                      "BEGIN SELECT RAISE(ABORT,'interrupted'); END")
         answer = dict(revision=2, goal_met="yes", ratings=dict(run_overall=4))
         with self.assertRaises(sqlite3.IntegrityError):
             backend.submit(task["task_id"], answer, expected_revision=2)
         self.assertFalse(conn.in_transaction)
         self.assertIsNone(backend.get(task["task_id"])["review"])
-        self.assertEqual(conn.execute("SELECT count(*) FROM task_reviews").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT count(review) FROM tasks").fetchone()[0], 0)
         conn.execute("DROP TRIGGER fail_save")
         saved = backend.submit(task["task_id"], answer, expected_revision=2)
         self.assertEqual(saved["review"]["ratings"], answer["ratings"])

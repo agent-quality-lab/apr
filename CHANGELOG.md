@@ -1,8 +1,9 @@
 # APR changelog
 
-## 0.4.0
+## 0.4.0 alpha
 
-- Ship one APR plugin with a bundled local MCP server. Retire the separate browser service, capture hooks and duplicate installer. Preserve existing SQLite histories and the plugin ID.
+- Ship one APR plugin with a bundled local MCP server. Retire the separate browser service, capture hooks and duplicate installer.
+- Start a fresh `apr-plugin.sqlite` database with one task record and immutable delivery receipts. Previous databases stay on disk without migration.
 - Export human ratings and skips for local evaluations. Validate strict v1 exports against OmniMarket and keep partial scores in the APR evaluation format.
 - Save one-call deliveries atomically, enforce database access checks, and recover cleanly from malformed MCP requests. The review card is unchanged.
 

@@ -13,7 +13,7 @@ api_credential
 service.pid
 service.lock
 startup.lock
-init.lock
+apr-plugin.lock
 service.log
 backups/
 measurements/

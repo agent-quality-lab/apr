@@ -110,7 +110,7 @@ class WorkerTest(unittest.TestCase):
                   worker_notes=notes)
         response=app.call('review_task',args,{'threadId':self.thread})
         self.assertFalse(response['isError'],response)
-        self.addCleanup(app.backend.stores['public'].store.close)
+        self.addCleanup(app.backend.close)
         card=response['_meta']['card']
         timing=card['telemetry']
         self.assertEqual(timing['worker_count'],2)
