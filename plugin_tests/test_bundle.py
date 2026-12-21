@@ -15,7 +15,7 @@ from unittest.mock import patch
 import install
 from storage import open_standalone
 from standalone import Standalone
-from review_store import resolve_data_dir
+from apr_core.review_store import resolve_data_dir
 
 
 class BundleTests(unittest.TestCase):
@@ -60,6 +60,23 @@ class BundleTests(unittest.TestCase):
             self.addCleanup(store.store.close)
         self.assertEqual({r["task_id"]: backend.get(r["task_id"])["review"]
                           for r in backend.list_tasks()}, saved)
+
+    def test_settings_check_history_before_replacing_preference(self):
+        self.args.hosts = ["settings"]
+        location = self.home / "my data"
+        Standalone(location).store.close()
+        self.args.data_dir = str(location)
+        self.run_install()
+        prefs = self.base / "preferences.json"
+        self.assertEqual(json.loads(prefs.read_text())["data_dir"], str(location))
+        unrelated = self.home / "other"
+        unrelated.mkdir(mode=0o700)
+        (unrelated / "reviews.db").write_text("unrelated file")
+        self.args.data_dir = str(unrelated)
+        with self.assertRaises(ValueError):
+            self.run_install()
+        self.assertEqual(json.loads(prefs.read_text())["data_dir"], str(location))
+        self.assertEqual((unrelated / "reviews.db").read_text(), "unrelated file")
 
     def test_direct_install_settings_only(self):
         self.args.hosts = ["settings"]

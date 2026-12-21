@@ -1,12 +1,10 @@
-"""Validation for task-centric APR records and share projections."""
-import hashlib
+"""Validation for APR plugin records."""
 import json
 import math
 import re
-from review_schema import ValidationError as ReviewValidationError
 
 
-class ValidationError(ReviewValidationError):
+class ValidationError(ValueError):
     """Invalid task data or unsafe data that must not be persisted."""
 
 
@@ -17,7 +15,6 @@ class StaleTaskRevisionError(ValidationError):
 CATEGORIES = {"coding", "writing", "research", "other"}
 SOURCES = {"user-stated", "agent-reported", "runtime-observed", "imported"}
 EVENT_KINDS = {"milestone", "setup", "context", "artifact", "criteria", "resource"}
-SHARE_FIELDS = {"task_text", "definitions", "context", "process", "artifacts", "resources", "setup"}
 OPTIONAL_RATINGS = {"quality", "speed", "resource_efficiency"}
 GAP_REASONS = {"incomplete", "missed_brief", "incorrect", "missing_tool"}
 SECRET_KEY_NAMES = {"password", "passwd", "secret", "credential", "credentials",
@@ -198,16 +195,3 @@ def validate_review_payload(payload, current_revision):
         raise ValidationError("gap_reasons are only valid when completion is no")
     return {"completion": payload["completion"], "ratings": ratings,
             "gap_reasons": reasons, "revision": revision}
-
-
-def share_path(value):
-    if not isinstance(value, str) or not value or len(value) > 256:
-        raise ValidationError("invalid share field path")
-    parts = value.split(".")
-    if parts[0] not in SHARE_FIELDS or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", p) for p in parts):
-        raise ValidationError("share field path is not allowed")
-    return parts
-
-
-def digest_payload(payload):
-    return hashlib.sha256(_json(payload).encode("utf-8")).hexdigest()

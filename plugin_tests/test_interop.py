@@ -1,5 +1,7 @@
 """Exercise the actual installed OmniMarket types, with no shared user data."""
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -59,3 +61,41 @@ class Interop(unittest.TestCase):
                 self.assertEqual(client.call("show_review",key)["_meta"]["card"]["review"]["goal_met"],"no")
             finally:
                 client.close()
+
+    def test_serialized_native_requests_and_reopened_export(self):
+        from omnimarket.models.agent_performance_review.model_agent_performance_review_requests import (
+            ModelAgentPerformanceReviewStartRequest as Start,
+            ModelAgentPerformanceReviewFinishRequest as Finish,
+        )
+        from omnimarket.models.agent_performance_review.model_agent_performance_review_records import (
+            ModelAgentPerformanceReviewExportLine as Line,
+        )
+        with tempfile.TemporaryDirectory() as home:
+            client = Server(home, "native")
+            try:
+                client.initialize()
+                start = Start(request_id="native", title="Fix", goal="Fix input",
+                              success_criteria=["Handles empty input"], category="coding")
+                result = client.call("start_task", start.model_dump(mode="json"))
+                key = result["structuredContent"]["task_id"]
+                finish = Finish(task_id=key, event_id="done", result="Handled",
+                                run_details={"tools": ["test"]})
+                self.assertFalse(client.call("finish_task", finish.model_dump(mode="json"))["isError"])
+                meta = client.call("show_review", {"task_id": key})["_meta"]
+                answer = dict(revision=meta["card"]["revision"], goal_met="yes", ratings=dict(
+                    run_overall=4, quality=4, speed=5, resource_efficiency=3))
+                saved = client.call("submit_review", dict(ticket=meta["ticket"], submission=answer))
+                self.assertFalse(saved["isError"])
+            finally:
+                client.close()
+            owner = Native(Path(home) / "native")
+            owner.finish(dict(task_id=key, event_id="later", result="New work"))
+            out = Path(home) / "native.jsonl"
+            script = Path(__file__).resolve().parents[1] / "plugins/apr/export_reviews.py"
+            subprocess.run([sys.executable, "-I", "-B", script, "--store", "native", "--out", out],
+                           env=dict(os.environ, APR_INLINE_HOME=home), check=True, capture_output=True)
+            record = Line.model_validate_json(out.read_text())
+            self.assertEqual(record.task_id, key)
+            self.assertEqual(record.review.ratings.model_dump(), answer["ratings"])
+            self.assertEqual(record.result, "Handled")
+            self.assertEqual(record.run_details, finish.run_details)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,14 @@ from omnimarket.nodes.node_agent_performance_review_form_effect.runtime_agent_pe
     LocalStore,
     Settings,
 )
+
+
+def native_directory() -> Path:
+    base = Path(os.environ.get("APR_INLINE_HOME") or Path.home() / ".apr-inline").expanduser()
+    directory = base / "native"
+    if not base.is_absolute() or ".." in base.parts or base.is_symlink() or directory.is_symlink():
+        raise ValueError("Invalid APR home")
+    return directory
 
 
 class Native:

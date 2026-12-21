@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 
@@ -75,7 +76,7 @@ def measure(client, meta, turns):
         if not raw:
             return {}
         return dict(_clean(raw), source=source, scope=raw["scope"])
-    except (OSError, TypeError, ValueError, OverflowError, KeyError, RecursionError, RuntimeError):
+    except (OSError, TypeError, ValueError, OverflowError, LookupError, AttributeError, RuntimeError):
         return {}
 
 
@@ -98,22 +99,24 @@ class Measurements:
             data = dict(_clean(data), source=data["source"], scope=data["scope"])
             dest = self._file(task_id)
             self.directory.mkdir(mode=0o700, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=self.directory, delete=False, mode="w") as f:
-                name = f.name
+            info = self.directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                return
+            with tempfile.NamedTemporaryFile(dir=self.directory, mode="w", encoding="utf-8") as f:
                 json.dump(data, f, allow_nan=False, ensure_ascii=False)
-            try:
-                os.link(name, dest)  # A retry cannot replace the original measurement.
-            finally:
-                os.unlink(name)
+                f.flush()
+                os.link(f.name, dest)  # A retry cannot replace the original measurement.
         except (OSError, TypeError, ValueError):
             pass  # A missing measurement must never lose a review.
 
     def read(self, task_id):
         try:
             path = self._file(task_id)
-            if path.is_symlink() or path.stat().st_size > 131072:
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_size > 131072
+                    or info.st_uid != os.getuid() or info.st_nlink != 1):
                 return None
-            data = json.loads(path.read_text())
+            data = json.loads(path.read_text(encoding="utf-8"))
             if (data["source"] in ("codex","claude-code") and data["scope"] in ("turn","task")):
                 return dict(_clean(data), source=data["source"], scope=data["scope"])
         except (OSError, ValueError, TypeError, KeyError, RecursionError):

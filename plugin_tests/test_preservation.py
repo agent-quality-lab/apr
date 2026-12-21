@@ -46,8 +46,7 @@ class PreservationTest(unittest.TestCase):
         task = self.create(path, 'private')
         backend = Federated(path)
         self.addCleanup(backend.stores['public'].store.close)
-        with patch.object(backend.stores['public'].tasks, '_include_desktop_resources',
-                          side_effect=AssertionError('unexpected transcript access')):
+        with patch('builtins.open', side_effect=AssertionError('unexpected file access')):
             self.assertEqual(backend.get(task['task_id'])['task_id'], task['task_id'])
             saved = backend.submit(task['task_id'], {'revision': task['revision'], 'goal_met': 'yes',
                                    'ratings': {'run_overall': 4}}, expected_revision=task['revision'])
@@ -73,7 +72,7 @@ class PreservationTest(unittest.TestCase):
         trial = home / '.apr-inline' / 'standalone'
         existing = self.create(trial, 'trial')
         env = {'HOME': str(home), 'XDG_DATA_HOME': str(self.root / 'xdg')}
-        with patch.dict(os.environ, env, clear=True), patch('review_store.sys_platform', return_value='linux'):
+        with patch.dict(os.environ, env, clear=True), patch('apr_core.review_store.sys_platform', return_value='linux'):
             backend = open_standalone()
             self.assertEqual(backend.get('trial:' + existing['task_id'])['task_id'], existing['task_id'])
             backend.stores['trial'].store.close()

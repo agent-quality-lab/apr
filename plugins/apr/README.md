@@ -1,4 +1,4 @@
-# APR · Agent Performance Review
+# APR · Agent Performance Review plugin
 
 In **Codex**, **Claude Code**, or **Claude Desktop**, say **“APR”** or **“Rate this task.”** Check the result against your goal, select Yes or No, choose a score, and save. **Success criteria and run details** shows the rubric and measurements. **Back to review** preserves your draft.
 
@@ -24,9 +24,9 @@ If `apr-local` already exists, update the existing installation. The display nam
 | Claude Code | The Claude catalog points to this same directory. Claude reads `.claude-plugin/plugin.json` and `.mcp.json`. |
 | Claude Desktop on macOS | The [local installer](https://github.com/agent-quality-lab/apr#local-mcp-setup) registers the Python server in the desktop app’s MCP configuration. |
 
-Each client starts its own local `server.py` process over standard input and output. This package includes its Python storage modules in `apr_core/` and the shared `review.html` card. Reviews open only in the chat’s plugin UI. If the client cannot display it, APR stops. Start a fresh chat with APR enabled in a client that supports MCP Apps. The standalone runtime uses Python 3.11+ and its built-in SQLite library.
+Each client starts its own local `server.py` process over standard input and output. This package includes its Python storage modules in `apr_core/` and the shared `review.html` card. Reviews open only in the chat’s plugin UI. If the client cannot display it, APR stops. Start a fresh chat with APR enabled in a client that supports MCP Apps. The default plugin backend uses Python 3.11+ and its built-in SQLite library.
 
-Clients using the same account and data settings share their local review history. The optional OmniNode adapter uses the existing OmniMarket v1 review format. APR keeps usage measurements outside that format.
+Clients using the same account and data settings share their local review history. The optional OmniNode adapter uses the existing OmniMarket v1 review format. APR keeps usage measurements outside that format. The [local evaluation export](https://github.com/agent-quality-lab/apr/blob/main/docs/operators/apr-plugin.md#evaluation-exports) preserves partial scores and supports validated OmniMarket v1 records.
 
 ## Reading run details
 

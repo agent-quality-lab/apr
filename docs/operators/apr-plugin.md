@@ -25,14 +25,22 @@ For GitHub installs, run `python3 -I -B install.py settings --telemetry` from a 
 
 - Leave previous installations in place until you have checked saved reviews. The installer accepts the known local trial and its own public bundle. It stops on unknown marketplace locations and conflicting Desktop entries. Check which installation owns a conflict before changing it.
 - Use the same stable Python interpreter for repeat installations. The installer checks the installed file inventory and refuses to overwrite local edits. Registration runs separately for each client. If one fails, completed registrations and the checked bundle stay in place. Fix the reported cause and rerun the same command.
-- Existing browser links still use the [legacy service](local-mcp.md). Keep its source path and settings. Use the plugin's `show_review` for an existing task ID. Avoid creating a second task for the same work.
+- If you need a pre-plugin browser link, preserve its existing checkout and settings separately before updating. The [last historical source](https://github.com/agent-quality-lab/apr/tree/9f4ec86c7a7e70446d64990977765723ef22438e) remains available. Updating this checkout in place removes the old entry points. Use the plugin's `show_review` for an existing task ID. Avoid creating a second task for the same work.
 - In a new chat, say “APR” after a completed task. If the card tool is missing, stop. Check for `review_task` and `show_review` on `apr_inline` in the host. Never use a browser or shell command to rate a task.
 
 ## Data selection
 
-Standalone uses the existing APR SQLite format. The default database is `~/Library/Application Support/Agent Performance Review/reviews.db` on macOS or `$XDG_DATA_HOME/agent-performance-review/reviews.db` on Linux (normally under `~/.local/share`). If only the trial store at `~/.apr-inline/standalone/reviews.db` exists, it stays active. When both stores exist, new tasks go to the public store. APR uses `public:` and `trial:` prefixes to route reads and saves. Ambiguous unqualified IDs fail safely.
+The default plugin backend uses the existing APR SQLite format. The default database is `~/Library/Application Support/Agent Performance Review/reviews.db` on macOS or `$XDG_DATA_HOME/agent-performance-review/reviews.db` on Linux (normally under `~/.local/share`). If only the trial store at `~/.apr-inline/standalone/reviews.db` exists, it stays active. When both stores exist, new tasks go to the public store. APR uses `public:` and `trial:` prefixes to route reads and saves. Ambiguous unqualified IDs fail safely.
 
 An explicit `APR_INLINE_HOME` selects its `standalone` subdirectory. Otherwise `APR_DATA_DIR` takes precedence over the installer's saved `--data-dir` preference. An explicit location limits the plugin to that store. These settings do not move or combine databases. The installer checks the server with isolated temporary data.
+
+### Storage and recovery
+
+Use a dedicated local directory owned by the current user with mode `0700`. Select an absolute path. APR rejects shared directories, linked database files, missing saved custom locations and unknown schema versions. If either history is unavailable, check its location and permissions before retrying. You can select the healthy history explicitly with `APR_DATA_DIR`. Never remove a database or its sidecars to clear a lock.
+
+The plugin serializes startup, enables SQLite foreign keys, uses WAL with full synchronization and waits up to ten seconds for a busy writer. A one-call review creates the task and records delivery in one transaction. Retry an identical request with the same ID. After a failed or uncertain save, reopen the task to check the persisted result. Saved ratings freeze the result even when another delivery arrives.
+
+For a backup, use SQLite’s online backup API or stop all clients and copy the whole private data directory including measurements. A JSONL export contains evaluation fields only. Keep backups off public repositories and protect them like the original database.
 
 ## Local usage and privacy
 
@@ -54,16 +62,40 @@ APR stores up to 64 worker entries in a local measurement file. Never include pr
 
 ## OmniNode
 
-Standalone maps v1 `goal_met`, `run_overall` and `failure_reasons` to the existing APR `completion`, `overall` and `gap_reasons` fields. Usage measurements stay outside the shared v1 schema. The native adapter accepts an existing OmniMarket store via `Native.from_store`. Native submissions require all four ratings. Standalone requires the overall score and accepts the other ratings when provided.
+Both plugin backends accept OmniMarket v1 start and finish inputs. The plugin strips local measurement options before dispatch. For embedded OmniNode use, bind `Native.from_store(existing_local_store)` to the native app and retain the host’s task dispatch. The adapter uses typed requests and keeps native review tokens inside the process.
 
-For an isolated native server, use an interpreter with the OmniMarket APR models available and run `APR_INLINE_BACKEND=native python3 -I -B plugins/apr/server.py`. Its store is under `$APR_INLINE_HOME/native` (default `~/.apr-inline/native`). Use `show_review` in an interactive client with the same interpreter and home. This mode does not synchronize or import standalone data.
+To collect all four human scores, configure the plugin server environment with `APR_INLINE_BACKEND=native` and use an interpreter with OmniMarket’s APR models and store installed. The native card requires overall, quality, speed and resource efficiency. This isolated plugin store lives in `$APR_INLINE_HOME/native` (default `~/.apr-inline/native`). Switching backends leaves the previous history in place. There is no automatic synchronization.
+
+The default plugin backend stores the verdict, overall score and reasons as `completion`, `overall` and `gap_reasons`. It maps these to `goal_met`, `run_overall` and `failure_reasons` on read. Its card collects optional quality and speed scores and omits resource efficiency. A saved review with fewer than four ratings cannot supply a complete native v1 judgment.
+
+## Evaluation exports
+
+Only run an export at the owner’s request. From the repository root, choose one store and a new file in a private directory. The commands below assume your home directory is private. The output includes goal, criteria, result, identifiers, timestamps, agent-reported run details and human judgment. Review it before sharing. The export omits tickets, raw events, later unrated deliveries and optional measurements. It is local and unavailable to MCP tools.
+
+```sh
+python3 -I -B plugins/apr/export_reviews.py --store public --out "$HOME/apr-eval.jsonl"
+```
+
+Use `trial` for the earlier trial history. Explicit data overrides select one history under the `public` name. Each line in `apr.eval.v1` represents one saved or skipped task. Use the store and task ID together. Keep the following distinctions when building an evaluation set.
+
+- A null review with a positive `skip_count` has no human outcome. A rated task can also have earlier skips.
+- `missing_ratings` lists the unobserved dimensions. Use only reported scores for each metric. A missing score has no numeric value.
+- `baseline_missing` identifies retrospective reviews. Older imports can have empty success criteria. Keep those cases separate when evaluating performance against a stated baseline.
+
+For OmniMarket, use the Python interpreter from the OmniNode environment. Set `ONEX_PYTHON` to its absolute path. Choose the first command for a native plugin store, or the second to select compatible records from an existing default history.
+
+```sh
+"$ONEX_PYTHON" -I -B plugins/apr/export_reviews.py --store native --out "$HOME/apr-native.jsonl"
+"$ONEX_PYTHON" -I -B plugins/apr/export_reviews.py --store public --omnimarket --out "$HOME/apr-v1.jsonl"
+```
+
+Native export uses OmniMarket’s own writer. The `--omnimarket` option validates each default or trial record with `ModelAgentPerformanceReviewExportLine`, writes only valid lines and prints the number excluded. A file may be empty if no records qualify. Neither route fills in missing scores. Use the default evaluation export to retain partial reviews.
 
 ## Verification from source
 
 ```sh
-python3 -B -m unittest discover -s tests
-python3 -B scripts/smoke_local_alpha.py
-PYTHONPATH=plugins/apr python3 -B -m unittest discover -s plugin_tests
+PYTHONPATH=plugins/apr python3 -B -m unittest discover -s plugin_tests -v
+PYTHONPATH=plugins/apr "$ONEX_PYTHON" -B -m unittest discover -s plugin_tests -v
 ```
 
-The plugin suite exercises disposable host configurations and stores. CLI tests skip when their binaries are unavailable. Run it with an OmniMarket-enabled Python for native coverage. Protocol tests simulate the host. Confirm inline rendering in a new conversation on the target desktop app.
+The plugin suite exercises disposable client configurations, competing processes, restart recovery, upgrades, validation and JSONL exports. CLI tests skip when their binaries are unavailable. Native tests require OmniMarket. Protocol tests simulate the host. Confirm inline rendering separately in a fresh conversation on the target desktop client.

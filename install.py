@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Install or upgrade the private APR plugin from a trusted public checkout."""
 import argparse
+from contextlib import closing
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,12 +21,11 @@ from installers.install_claude import install_desktop
 
 INSTALLERS = {"codex": install_codex, "claude-code": install_code, "claude-desktop": install_desktop}
 SOURCE = ROOT / "plugins/apr"
-CORE = ("review_schema.py", "review_store.py", "task_schema.py", "task_store.py",
-        "desktop_resources.py", "inspector_schema.py", "codex_context.py")
+CORE = ("review_store.py", "task_schema.py", "task_store.py")
 PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
           "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
           "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
-          "usage.py", "telemetry.py", "workers.py")
+          "usage.py", "telemetry.py", "workers.py", "export_reviews.py")
 
 
 def copy(source, target):
@@ -110,8 +111,16 @@ def configure(base, args):
         prefs["telemetry"] = args.telemetry
     if args.data_dir:
         location = Path(args.data_dir).expanduser()
-        if not location.is_absolute() or location.is_symlink() or not (location/"reviews.db").is_file():
-            raise ValueError("--data-dir must point to an existing absolute APR directory containing reviews.db")
+        from plugins.apr.apr_core.review_store import check_database, history_version
+        try:
+            db = check_database(location, "reviews.db")
+            if location.resolve().is_relative_to((base / "bundle").resolve()):
+                raise ValueError("Managed plugin directory")
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+                history_version(conn)
+        except (OSError, ValueError, sqlite3.Error):
+            raise ValueError("--data-dir requires a private, absolute APR history directory "
+                             "outside the installed bundle") from None
         prefs["data_dir"] = str(location)
     return prefs
 

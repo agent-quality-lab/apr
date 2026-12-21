@@ -1,4 +1,4 @@
-"""Shared subset of the OmniMarket v1 request models. Validation also runs on stdio."""
+"""Plugin tools mapped to OmniMarket v1 request models. Validation also runs on stdio."""
 import math
 import re
 
@@ -12,8 +12,12 @@ def string(limit=4000, **kw):
     return dict(type="string", minLength=1, maxLength=limit, **kw)
 
 
-def many(item, maximum, minimum=0):
-    return dict(type="array", items=item, minItems=minimum, maxItems=maximum, uniqueItems=True)
+def many(item, maximum, minimum=0, *, unique=True):
+    return dict(type="array", items=item, minItems=minimum, maxItems=maximum, uniqueItems=unique)
+
+
+def nullable(field):
+    return {"oneOf": [field, {"type": "null"}]}
 
 
 ID = string(128, pattern=r"^[a-zA-Z0-9._:-]+$")
@@ -21,17 +25,18 @@ TASK = string(256, pattern=ID["pattern"])
 BOOL = {"type": "boolean"}
 RESOURCE = obj(dict(name=string(64, pattern="^[a-z][a-z0-9_]*$"),
                     value=dict(type="number", minimum=0), unit=string(32)))
-RUN = obj(dict(model=string(200), tools=many(string(120), 64),
+RUN = obj(dict(model=nullable(string(200)), tools=many(string(120), 64),
                resources=many(RESOURCE, 16), source=string(enum=["agent-reported"])), [])
 START = obj(dict(request_id=ID, title=string(), goal=string(),
-                 success_criteria=many(string(), 200, 1),
+                 success_criteria=many(string(), 200, 1, unique=False),
                  category=string(enum=["coding", "writing", "research", "other"]),
-                 runtime=string(512), baseline_missing=BOOL, parent_task_id=ID,
+                 runtime=nullable(dict(type="string", maxLength=512)), baseline_missing=BOOL,
+                 parent_task_id=nullable(string(128)),
                  baseline_source=string(enum=["agent-reported", "user-stated",
                                               "runtime-observed", "imported"])),
             ["request_id", "title", "goal", "success_criteria", "category"])
 FINISH = obj(dict(task_id=TASK, event_id=ID, result=string(), interrupted=BOOL,
-                  run_details=RUN), ["task_id", "event_id", "result"])
+                  run_details=nullable(RUN)), ["task_id", "event_id", "result"])
 SCORE = dict(type="integer", minimum=1, maximum=5)
 SCORES = ["run_overall", "quality", "speed", "resource_efficiency"]
 REASONS = ["incomplete", "missed_brief", "incorrect", "missing_tool"]
@@ -54,7 +59,7 @@ def validate(schema, value):
                 pass
         raise ValueError("Invalid submission")
     kind = schema["type"]
-    allowed = {"object": (dict,), "string": (str,), "boolean": (bool,), "array": (list,),
+    allowed = {"null": (type(None),), "object": (dict,), "string": (str,), "boolean": (bool,), "array": (list,),
                "integer": (int,), "number": (int, float)}
     if type(value) not in allowed[kind] or ("enum" in schema and value not in schema["enum"]):
         raise ValueError("Invalid field")
@@ -69,11 +74,11 @@ def validate(schema, value):
             raise ValueError("Invalid list size")
         for item in value:
             validate(schema["items"], item)
-        keys = [x["name"] if isinstance(x, dict) else x for x in value]
-        if len(set(keys)) != len(keys):
+        keys = [x["name"] if isinstance(x, dict) else x.strip() for x in value]
+        if schema["uniqueItems"] and len(set(keys)) != len(keys):
             raise ValueError("Duplicate value")
     elif kind == "string":
-        if (not value.strip() or len(value) > schema["maxLength"]
+        if (len(value.strip()) < schema.get("minLength", 0) or len(value) > schema["maxLength"]
                 or ("pattern" in schema and not re.fullmatch(schema["pattern"], value))):
             raise ValueError("Invalid text")
         value.encode("utf8")
