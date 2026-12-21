@@ -4,7 +4,6 @@ import os
 import secrets
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -14,12 +13,12 @@ from contracts import START, FINISH, TASK, SUBMIT, REVIEW, SCORES, obj, validate
 from telemetry import Measurements, measure
 from workers import annotate
 
-URI = "ui://apr/review-v6.html"
+URI = "ui://apr/review-v7.html"
 NO_UI = ("APR needs the inline plugin UI. Start a fresh chat with APR enabled in a client "
          "that supports interactive cards. Stop here. Do not open an external form or run commands.")
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -141,18 +140,18 @@ class App:
         return response("Review skipped." if skip else "Review saved locally.",
                         {**summary(saved), "action": "skipped" if skip else "saved"})
 
-    def deliver(self, args, meta, turns, invoked_at, notes):
+    def deliver(self, args, meta, turns, notes):
         store = getattr(self.backend, "measurements", None)
         stats = {}
         if store and turns and self.backend.get(args["task_id"])["status"] == "in_progress":
-            stats = measure(self.client, meta, turns, invoked_at=invoked_at)
+            stats = measure(self.client, meta, turns)
         saved = self.backend.finish(args)
         if stats:
             annotate(stats, notes)
             store.record(saved["task_id"], stats)
         return saved
 
-    def review_task(self, args, meta, invoked_at):
+    def review_task(self, args, meta):
         start = {k: v for k, v in args.items() if k in START["properties"]}
         start.update(baseline_missing=True, baseline_source="agent-reported")
         if "runtime" not in start:
@@ -161,11 +160,10 @@ class App:
         task = self.backend.start(start)
         finish = {k: args[k] for k in ("result", "interrupted", "run_details") if k in args}
         finish.update(task_id=task["task_id"], event_id=args["request_id"])
-        self.deliver(finish, meta, args.get("completed_turns", 1), invoked_at, args.get("worker_notes", []))
+        self.deliver(finish, meta, args.get("completed_turns", 1), args.get("worker_notes", []))
         return self.show(task["task_id"])
 
     def call(self, name, args, meta=None):
-        invoked_at = datetime.now(timezone.utc)
         if not self.inline and name in ("review_task", "show_review", "submit_review"):
             return response(NO_UI, error=True)
         if name not in SCHEMAS:
@@ -178,7 +176,7 @@ class App:
             if self.backend is None:
                 self.backend = open_backend(self.mode)
             if name == "review_task":
-                return self.review_task(args, meta or {}, invoked_at)
+                return self.review_task(args, meta or {})
             if name == "show_review":
                 return self.show(**args)
             if name == "submit_review":
@@ -189,7 +187,7 @@ class App:
                 finish = dict(args)
                 turns = finish.pop("completed_turns", 0)
                 notes = finish.pop("worker_notes", [])
-                data = summary(self.deliver(finish, meta or {}, turns, invoked_at, notes))
+                data = summary(self.deliver(finish, meta or {}, turns, notes))
             return response(json.dumps(data), data)
         except Exception as exc:
             # Never return arbitrary exception text containing task evidence or storage paths.
@@ -229,7 +227,7 @@ class App:
             return {"resourceTemplates": []}
         if method == "resources/read":
             # Existing conversations can still request the first card URI.
-            if params.get("uri") not in (URI, "ui://apr/review-v5.html", "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+            if params.get("uri") not in (URI, "ui://apr/review-v6.html", "ui://apr/review-v5.html", "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
                 raise ValueError
             ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
             return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},

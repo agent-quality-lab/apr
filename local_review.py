@@ -151,7 +151,7 @@ def demo(app):
             app.backend.measurements.record(task_id, {
                 "source": "codex", "scope": "turn", "models": ["demo-model"], "turns": 1,
                 "input_tokens": 1500, "cached_input_tokens": 500, "output_tokens": 200,
-                "reasoning_output_tokens": 35, "total_tokens": 1700, "duration_ms": 192000, "elapsed_ms": 305000,
+                "reasoning_output_tokens": 35, "total_tokens": 1700, "duration_ms": 192000, "completion_ms": 205000, "answer_start_ms": 190000,
                 "effort": "medium", "user_messages": 2, "tool_calls": 3,
                 "tools": ["spawn_agent", "exec"], "tool_counts": {"spawn_agent": 1, "exec": 2},
                 "worker_count": 2, "workers": [

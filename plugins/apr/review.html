@@ -16,7 +16,7 @@ h2{font-size:18px;line-height:1.35;letter-spacing:-.4px}
 #facts p{white-space:pre-wrap;font-size:14px}
 #facts b{color:var(--muted);display:block;font-size:12px;letter-spacing:.025em;margin-bottom:4px}
 #facts div+div{padding-left:20px;border-left:1px solid var(--line)}
-#reviewTime{display:inline-flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-top:14px;padding:7px 12px;background:var(--tint);border-radius:10px;font-size:13px;color:var(--muted)}#reviewTime strong{font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
+#reviewTime{display:inline-flex;align-items:baseline;gap:4px 18px;flex-wrap:wrap;margin-top:14px;padding:7px 12px;background:var(--tint);border-radius:10px;font-size:13px;color:var(--muted)}#reviewTime strong{font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
 #showDetails{color:var(--blue);padding:0;text-align:left}
 ul{padding-left:19px;margin:5px 0 10px}#more p{margin:5px 0}
 form{border-top:1px solid var(--line);padding-top:12px;padding-bottom:10px}
@@ -67,7 +67,8 @@ footer{border-top:1px solid var(--line);padding-top:14px;padding-bottom:14px}
 <div id="reviewPage">
 <section>
 <h1 id="title"></h1><p class="meta" id="byline"></p>
-<p id="reviewTime"><span>Time to review</span><strong id="elapsed">Unavailable</strong></p>
+<p id="reviewTime"><span><span id="timeLabel">Task duration</span> <strong id="elapsed">Unavailable</strong></span>
+  <span id="answerStart" hidden>Final answer started after <strong id="answerDelay"></strong></span></p>
 <div id="facts"><div><b id="goalLabel">You asked for</b><p id="goal"></p></div><div><b>Agent reported</b><p id="result"></p></div></div>
 <button id="showDetails" type="button">Success criteria and run details →</button>
 </section>
@@ -120,6 +121,20 @@ function duration(ms){
   if(minutes<60)return `${minutes} min ${remainder} s`;
   const hours=Math.floor(minutes/60), mins=minutes%60;
   return `${hours} hr ${mins} min`;
+}
+function showTiming(data){
+  // Historical elapsed_ms continued through the review request. Never display it as work.
+  const summary=ms=>duration(ms>=1000?Math.round(ms/1000)*1000:ms);
+  if(validTime(data?.completion_ms)){
+    el('elapsed').textContent=summary(data.completion_ms);
+    if(validTime(data.answer_start_ms)&&data.answer_start_ms<=data.completion_ms){
+      el('answerDelay').textContent=summary(data.answer_start_ms);
+      el('answerStart').hidden=false;
+    }
+  }else if(validTime(data?.duration_ms)){
+    el('timeLabel').textContent='Time in completed turns';
+    el('elapsed').textContent=summary(data.duration_ms);
+  }
 }
 function node(tag,text){const item=document.createElement(tag);item.textContent=text;return item}
 function rating(key,optional=false){
@@ -220,7 +235,7 @@ function display(meta){
   el('loading').hidden=true;el('view').hidden=false;
   el('title').textContent=card.title;el('detailsContext').textContent=card.title;
   el('byline').textContent=[native?'OmniNode':'Standalone',card.runtime,run.model,card.status==='interrupted'?'Interrupted':'',card.baseline_missing?'Goal reconstructed after start':''].filter(Boolean).join(' · ');
-  if(validTime(card.telemetry?.elapsed_ms))el('elapsed').textContent=duration(card.telemetry.elapsed_ms);
+  showTiming(card.telemetry);
   el('goalLabel').textContent=card.baseline_source==='user-stated'&&!card.baseline_missing?'You asked for':'Task goal';
   el('goal').textContent=card.goal;el('result').textContent=card.result||'No result provided';
   el('more').append(node('h2','Success criteria'));
@@ -243,8 +258,9 @@ function display(meta){
   if(telemetry){
     const source={'codex':'Codex','claude-code':'Claude Code','mcp':'MCP'}[telemetry.source]||telemetry.source;
     const scope={task:'Completed task turns',turn:'Previous completed turn',review:'Review session'}[telemetry.scope]||'Recorded scope';
-    const fields={turns:'Execution turns',user_messages:'User messages',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',elapsed_ms:'Time to review',duration_ms:'Time in completed turns',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
+    const fields={turns:'Execution turns',user_messages:'User messages',input_tokens:telemetry.source==='claude-code'?'Input tokens (uncached)':'Input tokens',output_tokens:'Output tokens',total_tokens:'Total tokens',cached_input_tokens:'Cached input tokens',cache_creation_tokens:'Cache creation tokens',reasoning_output_tokens:'Reasoning tokens',completion_ms:'Task duration',answer_start_ms:'Final answer started after',duration_ms:'Time in completed turns',tool_calls:'Tool calls',subagent_calls:'Subagent launches',retry_events:'Retry events'};
     const values={...telemetry};
+    if(telemetry.turns===1&&validTime(values.completion_ms))delete fields.duration_ms;
     if(telemetry.tools?.length)delete fields.tool_calls;
     if(Number.isInteger(telemetry.worker_count))delete fields.subagent_calls;
     if(!Number.isFinite(values.total_tokens)&&telemetry.source==='claude-code'&&['input_tokens','output_tokens','cached_input_tokens','cache_creation_tokens'].every(k=>Number.isFinite(values[k])))values.total_tokens=values.input_tokens+values.output_tokens+values.cached_input_tokens+values.cache_creation_tokens;
@@ -256,12 +272,13 @@ function display(meta){
       showActivity(measured,telemetry);
       for(const [key,label] of Object.entries(fields))if(Number.isFinite(values[key])){
         let value=values[key].toLocaleString();
-        if(key==='duration_ms'||key==='elapsed_ms'){if(!validTime(values[key]))continue;value=duration(values[key])}
+        if(key.endsWith('_ms')){if(!validTime(values[key]))continue;value=duration(values[key])}
         row(measured,label,value);
       }
     }
     if(telemetry.turns)note('An execution turn can include several messages sent while the agent is working. Counts cover only the selected turns before the rating request.');
-    note('Time to review runs from the first selected user prompt or turn start to the APR request, including pauses. Time in completed turns adds up the recorded duration of each turn.');
+    if(validTime(values.completion_ms))note('Task duration runs from the first selected prompt or turn start through the final response. It includes pauses between follow-ups and stops before the wait for APR.');
+    if(fields.duration_ms&&validTime(values.duration_ms))note('Time in completed turns adds up recorded turn durations and excludes gaps between turns.');
     if(!['input_tokens','output_tokens','total_tokens'].some(key=>Number.isFinite(values[key])))note([telemetry.host,'Token and usage data were not provided for this scope.'].filter(Boolean).join(' · '));
     else if(!Number.isFinite(values.tool_calls))note('Tool call count was not provided for this scope.');
   }else {

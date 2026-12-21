@@ -2,7 +2,7 @@
 import json
 import math
 from collections import Counter, deque
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from workers import Delegations, aggregate
@@ -12,7 +12,7 @@ def _number(value):
     return (isinstance(value, int) and not isinstance(value, bool) and value >= 0) or (isinstance(value, float) and math.isfinite(value) and value >= 0)
 
 
-def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = False, invoked_at=None) -> dict:
+def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = False) -> dict:
     if source not in ('codex', 'claude-code') or not isinstance(turns, int) or turns < 1:
         return {}
     completed = deque(maxlen=turns)
@@ -51,6 +51,17 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                         current['user_events'] = current.get('user_events', 0) + 1
                         if row.get('timestamp'):
                             current.setdefault('prompt', row['timestamp'])
+                    elif row.get('type') == 'event_msg' and typ == 'item_completed' and current is not None:
+                        item = payload.get('item')
+                        if not isinstance(item, dict) or payload.get('turn_id') != current['id']:
+                            continue
+                        if item.get('type') == 'UserMessage':
+                            prompt = _epoch(payload.get('started_at_ms'))
+                            if prompt is not None:
+                                current.setdefault('prompt', prompt)
+                        elif item.get('type') == 'AgentMessage' and item.get('phase') == 'final_answer':
+                            current['answer_start'] = _epoch(payload.get('started_at_ms'))
+                            current['answer_end'] = _epoch(payload.get('completed_at_ms'))
                     elif row.get('type') == 'event_msg' and typ == 'turn_aborted':
                         completed.clear()
                         current = None
@@ -105,6 +116,8 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                                 item['user_messages'] = messages
                             item['_start'] = current.get('prompt', current['start'])
                             item['_end'] = row.get('timestamp')
+                            item['_answer_start'] = current.get('answer_start')
+                            item['_answer_end'] = current.get('answer_end')
                             if _number(payload.get('duration_ms')):
                                 item['duration_ms'] = payload['duration_ms']
                             completed.append(item)
@@ -149,6 +162,8 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                             item['user_messages'] = 1
                             item['_start'] = current.get('prompt', current['start'])
                             item['_end'] = row.get('timestamp')
+                            item['_answer_start'] = current.get('answer_start')
+                            item['_answer_end'] = current.get('answer_end')
                             completed.append(item)
                             current = None
     except (OSError, UnicodeError):
@@ -161,10 +176,7 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
     for key in ('user_messages', 'input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_creation_tokens', 'reasoning_output_tokens', 'total_tokens', 'duration_ms', 'tool_calls'):
         if all(key in item for item in completed):
             result[key] = sum(item[key] for item in completed)
-    if invoked_at is not None and current is not None:
-        elapsed = _elapsed(completed, current.get('start'), invoked_at)
-        if elapsed is not None:
-            result['elapsed_ms'] = elapsed
+    result.update(_timing(completed))
     for key in ('subagent_calls', 'retry_events'):
         observed = sum(item.get(key, 0) for item in completed)
         if observed:
@@ -202,44 +214,49 @@ def _codex_turn(turn, end):
     return result
 
 
-def _elapsed(completed, review_start, invoked_at):
-    """Require complete, ordered timezone-aware boundaries for every selected turn."""
-    def parse(value):
+def _epoch(ms):
+    if type(ms) is int and ms >= 0:
         try:
-            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-            return value if value.utcoffset() is not None else None
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            return None
+            return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=ms)
+        except OverflowError:
+            pass
+    return None
 
+
+def _time(value):
     try:
-        if not isinstance(invoked_at, datetime) or invoked_at.utcoffset() is None:
-            return None
-        previous = None
-        first = None
-        for item in completed:
-            start, end = parse(item.get('_start')), parse(item.get('_end'))
-            if start is None or end is None or end < start or (previous is not None and start < previous):
-                return None
-            if first is None:
-                first = start
-            previous = end
-        review = parse(review_start)
-        if review is None or previous is None or review < previous or invoked_at < review:
-            return None
-        return int((invoked_at - first).total_seconds() * 1000)
-    except (TypeError, ValueError, OverflowError):
+        if not isinstance(value, datetime):
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return value if value.utcoffset() is not None else None
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
 
 
+def _timing(completed):
+    """Use only the selected completed work, independent of when APR runs."""
+    first = previous = None
+    for turn in completed:
+        start, end = _time(turn['_start']), _time(turn['_end'])
+        if start is None or end is None or end < start or (previous is not None and start < previous):
+            return {}
+        first = first or start
+        previous = end
+
+    # Older logs and Claude may only expose the final turn boundary.
+    finish = turn.get('_answer_end')
+    if finish is None or not start <= finish <= end:
+        finish = end
+    timing = {'completion_ms': (finish - first) // timedelta(milliseconds=1)}
+    answer = turn.get('_answer_start')
+    if answer is not None and start <= answer <= finish:
+        timing['answer_start_ms'] = (answer - first) // timedelta(milliseconds=1)
+    return timing
+
+
 def _duration(start_value, end):
-    try:
-        start = datetime.fromisoformat(start_value.replace('Z', '+00:00'))
-        finish = datetime.fromisoformat(end.replace('Z', '+00:00'))
-        duration = (finish - start).total_seconds() * 1000
-        if duration >= 0:
-            return int(duration)
-    except (AttributeError, TypeError, ValueError):
-        pass
+    start, finish = _time(start_value), _time(end)
+    if start is not None and finish is not None and finish >= start:
+        return (finish - start) // timedelta(milliseconds=1)
     return None
 
 

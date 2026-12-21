@@ -1,5 +1,10 @@
 # APR changelog
 
+## 0.3.3 (local preview)
+
+- Stop task timing at the final response. Show when Codex began its final answer when available.
+- Exclude the wait for APR from the card, including when reopening older reviews.
+
 ## 0.3.2 (local preview)
 
 - Fix Codex MCP discovery after local installation. Test card registration through the Codex app server.

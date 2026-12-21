@@ -6,7 +6,6 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from datetime import datetime, timezone
 
 from usage import collect
 from workers import clean_workers
@@ -15,7 +14,7 @@ from settings import measurements_enabled
 SESSION = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 LABEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}")
 COUNTERS = ("turns", "user_messages", "worker_count", "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens",
-            "cache_creation_tokens", "reasoning_output_tokens", "duration_ms", "elapsed_ms", "tool_calls", "subagent_calls", "retry_events")
+            "cache_creation_tokens", "reasoning_output_tokens", "duration_ms", "completion_ms", "answer_start_ms", "tool_calls", "subagent_calls", "retry_events")
 
 
 def _session(root, pattern, identity):
@@ -55,10 +54,8 @@ def _clean(values):
     return data
 
 
-def measure(client, meta, turns, *, invoked_at=None):
+def measure(client, meta, turns):
     """Accept identity from the host transport only, never from tool arguments."""
-    if invoked_at is None:
-        invoked_at = datetime.now(timezone.utc)
     if not turns or not measurements_enabled():
         return {}
     try:
@@ -74,7 +71,7 @@ def measure(client, meta, turns, *, invoked_at=None):
             return {}
         if not path:
             return {}
-        raw = collect(path, source, turns, require_open=True, invoked_at=invoked_at)
+        raw = collect(path, source, turns, require_open=True)
         if not raw:
             return {}
         return dict(_clean(raw), source=source, scope=raw["scope"])

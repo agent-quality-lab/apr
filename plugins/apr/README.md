@@ -34,6 +34,6 @@ Expand **Subagents and workers** to see new and reused workers, brief assignment
 
 ## What the clock measures
 
-With [local measurements enabled](https://github.com/agent-quality-lab/apr#time-and-review-history), **Time to review** includes pauses from the first selected task prompt or turn start through the review request. **Time in completed turns** adds up the recorded turns. The agent selects the consecutive task turns before the review. APR excludes the rating turn from usage counts. Missing session data stays unavailable. The card separates agent reports from measured values.
+With [local measurements enabled](https://github.com/agent-quality-lab/apr#time-and-review-history), **Task duration** runs from the first selected prompt (or turn start) through the final response (or last turn completion). It includes pauses between follow-ups and excludes the wait for APR. When Codex records when the final answer began, the card also shows that interval from the first prompt. **Time in completed turns** adds up recorded turn durations without gaps between turns. Older cards can show this sum when task duration is unavailable. The agent selects the consecutive task turns before the review. APR excludes the rating turn from usage counts. Missing session data stays unavailable. The card separates agent reports from measured values.
 
 [Setup, privacy, storage and OmniNode](https://github.com/agent-quality-lab/apr/blob/main/docs/operators/apr-plugin.md)
