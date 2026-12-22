@@ -57,7 +57,7 @@ Claude Desktop uses the same server through its local MCP configuration. Use the
 
 ## Time and review history
 
-**Task duration** runs from the first selected prompt (or turn start) through the final response (or last turn completion). It includes pauses between follow-ups and excludes the wait for APR. When Codex records when the final answer began, the card also shows that interval from the first prompt. **Time in completed turns** adds up recorded turn durations without gaps between turns.
+**Task duration** runs from the first selected prompt (or turn start) through the final response (or last turn completion). It includes pauses between follow-ups and excludes the wait for APR. Beside it, **Time in completed turns** adds up recorded turn durations without gaps between turns. When available, **Run details** shows how long it took Codex to start the final answer.
 
 In **Success criteria and run details**, expand **Tool calls** to see what the agent did and how often. Expand **Subagents and workers** to see who helped, their assignment, and any available model and reasoning settings. One **execution turn** can include several **user messages** sent while the agent works. The counts cover the selected task turns and exclude the rating request.
 

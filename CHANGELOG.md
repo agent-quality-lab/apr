@@ -1,5 +1,9 @@
 # APR changelog
 
+## 0.4.1 alpha
+
+- Show time in completed turns next to task duration on the main review card. Keep final answer start time in run details.
+
 ## 0.4.0 alpha
 
 - Ship one APR plugin with a bundled local MCP server. Retire the separate browser service, capture hooks and duplicate installer.
