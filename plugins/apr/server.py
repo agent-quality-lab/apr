@@ -16,12 +16,12 @@ from apr_core.task_schema import reject_credentials, is_credential_key
 from telemetry import Measurements, measure
 from workers import annotate
 
-URI = "ui://apr/review-v7.html"
+URI = "ui://apr/review-v8.html"
 NO_UI = ("APR needs the inline plugin UI. Start a fresh chat with APR enabled in a client "
          "that supports interactive cards. Stop here. Do not open an external form or run commands.")
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
