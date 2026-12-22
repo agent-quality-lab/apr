@@ -14,8 +14,7 @@ from unittest.mock import patch
 
 import install
 from storage import open_standalone
-from standalone import Standalone
-from review_store import resolve_data_dir
+from apr_core.review_store import DATABASE, ReviewStore
 
 
 class BundleTests(unittest.TestCase):
@@ -36,30 +35,42 @@ class BundleTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             install.install(self.args)
 
-    def test_install_and_repeat_preserve_both_histories(self):
-        saved = {}
-        for name, directory in (("public", resolve_data_dir()), ("trial", self.home / ".apr-inline/standalone")):
-            store = Standalone(directory)
-            try:
-                task = store.start(dict(request_id="a", title="Test", goal="Goal",
-                                        success_criteria=["done"], category="coding"))
-                task = store.finish(dict(task_id=task["task_id"], result="Done", event_id="done"))
-                reviewed = store.submit(task["task_id"], dict(revision=task["revision"], goal_met="yes",
-                                        ratings=dict(run_overall=4)), expected_revision=task["revision"])
-                saved[name + ":" + task["task_id"]] = reviewed["review"]
-            finally:
-                store.store.close()
+    def test_reinstall_keeps_plugin_history_outside_bundle(self):
+        backend = open_standalone()
+        try:
+            task, _ = backend.record_delivery(
+                dict(request_id="a", title="Test", goal="Goal", success_criteria=["done"], category="coding"),
+                dict(result="Done", event_id="done"))
+            saved = backend.submit(task["task_id"], dict(revision=task["revision"], goal_met="yes",
+                                   ratings=dict(run_overall=4)), expected_revision=task["revision"])
+        finally:
+            backend.close()
         self.args.telemetry = True
         self.run_install()
         self.args.telemetry = None
         self.run_install()
         self.assertTrue(json.loads((self.base / "preferences.json").read_text())["telemetry"])
-        self.assertFalse(list(self.bundle.rglob("reviews.db*")))
+        self.assertFalse(list(self.bundle.rglob("*.sqlite*")))
         backend = open_standalone()
-        for store in backend.stores.values():
-            self.addCleanup(store.store.close)
-        self.assertEqual({r["task_id"]: backend.get(r["task_id"])["review"]
-                          for r in backend.list_tasks()}, saved)
+        self.addCleanup(backend.close)
+        self.assertEqual(backend.get(task["task_id"]), saved)
+
+    def test_settings_check_history_before_replacing_preference(self):
+        self.args.hosts = ["settings"]
+        location = self.home / "my data"
+        ReviewStore.open(location).close()
+        self.args.data_dir = str(location)
+        self.run_install()
+        prefs = self.base / "preferences.json"
+        self.assertEqual(json.loads(prefs.read_text())["data_dir"], str(location))
+        unrelated = self.home / "other"
+        unrelated.mkdir(mode=0o700)
+        (unrelated / DATABASE).write_text("unrelated file")
+        self.args.data_dir = str(unrelated)
+        with self.assertRaises(ValueError):
+            self.run_install()
+        self.assertEqual(json.loads(prefs.read_text())["data_dir"], str(location))
+        self.assertEqual((unrelated / DATABASE).read_text(), "unrelated file")
 
     def test_direct_install_settings_only(self):
         self.args.hosts = ["settings"]

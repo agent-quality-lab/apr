@@ -2,6 +2,7 @@
 import json
 import os
 import secrets
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -10,6 +11,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from contracts import START, FINISH, TASK, SUBMIT, REVIEW, SCORES, obj, validate
 
+from apr_core.review_store import StoreError, ensure_private_dir
+from apr_core.task_schema import reject_credentials, is_credential_key
 from telemetry import Measurements, measure
 from workers import annotate
 
@@ -18,7 +21,7 @@ NO_UI = ("APR needs the inline plugin UI. Start a fresh chat with APR enabled in
          "that supports interactive cards. Stop here. Do not open an external form or run commands.")
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.3.3"
+VERSION = "0.4.0"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -69,14 +72,9 @@ def open_backend(mode):
         return open_standalone()
     if mode != "native":
         raise ValueError("Unknown mode")
-    base = Path(os.environ.get("APR_INLINE_HOME", Path.home() / ".apr-inline")).expanduser()
-    if not base.is_absolute() or base.is_symlink():
-        raise ValueError("Invalid APR home")
-    directory = base / mode
-    if directory.is_symlink():
-        raise ValueError("Invalid store directory")
-    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-    from native import Native
+    from native import Native, native_directory
+    directory = native_directory()
+    ensure_private_dir(directory)
     backend = Native(directory)
     backend.measurements = Measurements(directory)
     return backend
@@ -89,6 +87,7 @@ class App:
         self.mode = mode
         self.backend = None
         self.tickets = {}
+        self.initialized = False
         self.inline = False
         self.client = ""
 
@@ -155,12 +154,25 @@ class App:
         start = {k: v for k, v in args.items() if k in START["properties"]}
         start.update(baseline_missing=True, baseline_source="agent-reported")
         if "runtime" not in start:
-            start["runtime"] = "Claude Desktop" if os.environ.get("APR_DESKTOP") == "claude" else {"codex-mcp-client": "Codex", "claude-ai": "Claude Desktop",
-                                "claude-code": "Claude Code"}.get(self.client, "MCP")
-        task = self.backend.start(start)
+            runtimes = {"codex-mcp-client": "Codex", "claude-ai": "Claude Desktop",
+                        "claude-code": "Claude Code", "claude-cli": "Claude Code"}
+            desktop = os.environ.get("APR_DESKTOP") == "claude"
+            start["runtime"] = "Claude Desktop" if desktop else runtimes.get(self.client, "MCP")
         finish = {k: args[k] for k in ("result", "interrupted", "run_details") if k in args}
-        finish.update(task_id=task["task_id"], event_id=args["request_id"])
-        self.deliver(finish, meta, args.get("completed_turns", 1), args.get("worker_notes", []))
+        finish["event_id"] = args["request_id"]
+        turns, notes = args.get("completed_turns", 1), args.get("worker_notes", [])
+        if self.mode == "standalone":
+            task, first = self.backend.record_delivery(start, finish)
+            # A replay or a later delivery must never attach new measurements.
+            if first and turns:
+                stats = measure(self.client, meta, turns)
+                if stats:
+                    annotate(stats, notes)
+                    self.backend.measurements.record(task["task_id"], stats)
+        else:
+            task = self.backend.start(start)
+            finish["task_id"] = task["task_id"]
+            self.deliver(finish, meta, turns, notes)
         return self.show(task["task_id"])
 
     def call(self, name, args, meta=None):
@@ -170,6 +182,10 @@ class App:
             return response("Unknown APR tool.", error=True)
         try:
             validate(SCHEMAS[name], args)
+            if name != "submit_review":
+                reject_credentials(args)
+            if any(is_credential_key(r["name"]) for r in (args.get("run_details") or {}).get("resources", [])):
+                raise ValueError("Invalid resource name")
         except (ValueError, TypeError, OverflowError):
             return response("Invalid APR input. Check required fields and rating values.", error=True)
         try:
@@ -189,6 +205,10 @@ class App:
                 notes = finish.pop("worker_notes", [])
                 data = summary(self.deliver(finish, meta or {}, turns, notes))
             return response(json.dumps(data), data)
+        except (StoreError, sqlite3.Error, OSError) as exc:
+            print("APR:", name, type(exc).__name__, file=sys.stderr, flush=True)
+            return response("APR storage unavailable. Check the selected local directory, owner-only "
+                            "permissions, free space and database locks. Reopen before retrying.", error=True)
         except Exception as exc:
             # Never return arbitrary exception text containing task evidence or storage paths.
             print("APR:", name, type(exc).__name__, file=sys.stderr, flush=True)
@@ -207,6 +227,7 @@ class App:
             self.inline = ((isinstance(info, dict) and info.get("name") == "codex-mcp-client")
                            or (isinstance(extensions, dict) and
                                "io.modelcontextprotocol/ui" in extensions))
+            self.initialized = True
             self.tickets.clear()
             return dict(protocolVersion=version if version in VERSIONS else VERSIONS[0],
                         capabilities={"tools": {}, "resources": {}},
@@ -226,24 +247,32 @@ class App:
         if method == "resources/templates/list":
             return {"resourceTemplates": []}
         if method == "resources/read":
-            # Existing conversations can still request the first card URI.
-            if params.get("uri") not in (URI, "ui://apr/review-v6.html", "ui://apr/review-v5.html", "ui://apr/review-v4.html", "ui://apr/review-v3.html", "ui://apr/review-v2.html", "ui://apr/review-v1.html"):
+            if params.get("uri") != URI:
                 raise ValueError
             ui = {"prefersBorder": False, "csp": {"connectDomains": [], "resourceDomains": []}}
             return {"contents": [{"uri": params["uri"], "mimeType": MIME, "_meta": {"ui": ui},
                                   "text": (ROOT / "review.html").read_text(encoding="utf-8")}]}
         if method == "tools/call":
+            if not self.initialized:
+                raise ValueError("Initialize first")
             meta = params.get("_meta")
             return self.call(params["name"], params.get("arguments", {}), meta if isinstance(meta, dict) else {})
         raise NotImplementedError
 
 
-def main():
-    os.umask(0o077)
-    app = App(os.environ.get("APR_INLINE_BACKEND", "standalone"))
-    for raw in sys.stdin.buffer:
+# Includes the maximum 200 criteria even when each Unicode scalar is escaped.
+MAX_MESSAGE = 12 * 1024 * 1024
+
+
+def serve(app):
+    stream = sys.stdin.buffer
+    while raw := stream.readline(MAX_MESSAGE + 1):
         reply = {"jsonrpc": "2.0", "id": None}
         try:
+            if len(raw) > MAX_MESSAGE:
+                while raw and not raw.endswith(b"\n"):
+                    raw = stream.readline(65536)
+                raise ValueError("Request too large")
             msg = json.loads(raw)
             if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
                 raise ValueError
@@ -264,7 +293,22 @@ def main():
             reply["error"] = dict(code=-32602, message="Invalid request or parameters")
         except Exception:
             reply["error"] = dict(code=-32603, message="Local APR error")
-        print(json.dumps(reply, allow_nan=False), flush=True)
+        try:
+            output = json.dumps(reply, allow_nan=False)
+        except (ValueError, TypeError, RecursionError):
+            output = json.dumps(dict(jsonrpc="2.0", id=reply["id"],
+                                     error=dict(code=-32603, message="Invalid local record")))
+        print(output, flush=True)
+
+
+def main():
+    os.umask(0o077)
+    app = App(os.environ.get("APR_INLINE_BACKEND", "standalone"))
+    try:
+        serve(app)
+    finally:
+        if app.mode == "standalone" and app.backend is not None:
+            app.backend.close()
 
 
 if __name__ == "__main__":

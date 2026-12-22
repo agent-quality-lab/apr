@@ -23,9 +23,7 @@ class CodexInstallTest(unittest.TestCase):
         self.env = patch.dict(os.environ, {'HOME': str(self.home), 'CODEX_HOME': str(self.codex)})
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.trial = self.home / 'Developer/apr-inline-local'
         self.bundle = self.home / '.local/share/apr-plugin/bundle'
-        self.make_bundle(self.trial, '0.2.0')
         self.make_bundle(self.bundle, '0.2.1')
 
     def make_bundle(self, path, version):
@@ -41,12 +39,7 @@ class CodexInstallTest(unittest.TestCase):
                          'policy': {'installation': 'AVAILABLE', 'authentication': 'ON_INSTALL'},
                          'category': 'Productivity'}]}))
 
-    def trial_installed(self):
-        _cli('marketplace', 'add', str(self.trial))
-        _cli('add', 'apr-inline@apr-local')
-
-    def test_trial_upgrade_and_idempotence(self):
-        self.trial_installed()
+    def test_install_and_idempotence(self):
         self.assertEqual(install_codex(self.bundle), 'installed')
         self.assertEqual(install_codex(self.bundle), 'already installed')
         market = _cli('marketplace', 'list')['marketplaces'][0]
@@ -64,18 +57,12 @@ class CodexInstallTest(unittest.TestCase):
             install_codex(self.bundle)
         self.assertEqual(_cli('marketplace', 'list'), before)
 
-    def test_failed_switch_restores_trial(self):
-        self.trial_installed()
+    def test_failed_install_rolls_back_added_source(self):
         def fail_new_plugin(*args):
-            if args == ('add', 'apr-inline@apr-local') and Path(_cli('marketplace', 'list')['marketplaces'][0]['root']).resolve() == self.bundle.resolve():
+            if args == ('add', 'apr-inline@apr-local'):
                 raise RuntimeError('simulated failure')
             return _cli(*args)
         with patch('installers.codex_plugin_install._cli', side_effect=fail_new_plugin):
             with self.assertRaisesRegex(RuntimeError, 'simulated failure'):
                 install_codex(self.bundle)
-        self.assertEqual(Path(_cli('marketplace', 'list')['marketplaces'][0]['root']).resolve(), self.trial.resolve())
-        self.assertEqual(_cli('list')['installed'][0]['version'], '0.2.0')
-
-
-if __name__ == '__main__':
-    unittest.main()
+        self.assertFalse(_cli('marketplace', 'list')['marketplaces'])

@@ -36,14 +36,10 @@ def install(config, plugin, interpreter):
     old = servers.get("APR")
     if old == entry:
         return "already installed"
-    trial_args = ["-I", "-B", str(Path.home() / "Developer/apr-inline-local/plugin/server.py")]
-    trial = (isinstance(old, dict) and set(old) == {"command", "args", "env"}
-             and trusted_python(old["command"], interpreter) and old["args"] == trial_args
-             and old["env"] == {"APR_TELEMETRY": "1", "APR_DESKTOP": "claude"})
     public = (isinstance(old, dict) and set(old) == {"command", "args", "env"}
               and trusted_python(old["command"], interpreter) and old["args"] == entry["args"]
               and old["env"] == entry["env"])
-    if "APR" in servers and not (trial or public):
+    if "APR" in servers and not public:
         raise ValueError("A different server is already registered as APR")
     servers["APR"] = entry
     config.parent.mkdir(parents=True, exist_ok=True)
@@ -72,7 +68,7 @@ def install(config, plugin, interpreter):
         os.replace(temp, config)
     finally:
         Path(temp).unlink(missing_ok=True)
-    return "upgraded" if trial or public else "installed"
+    return "upgraded" if public else "installed"
 
 
 def install_desktop(bundle: Path):

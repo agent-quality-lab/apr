@@ -41,8 +41,7 @@ def install_codex(bundle: Path):
         if source.get('sourceType') != 'local' or not source.get('source'):
             raise RuntimeError('apr-local belongs to another marketplace; refusing to replace it')
         old = Path(source['source']).resolve()
-        trial = (Path.home() / 'Developer/apr-inline-local').resolve()
-        if old not in (bundle, trial):
+        if old != bundle:
             raise RuntimeError('apr-local points to an unknown location; refusing to replace it')
     installed = _cli('list', '--marketplace', MARKET).get('installed', []) if matches else []
     matches = [p for p in installed if p.get('pluginId') == PLUGIN]
@@ -55,25 +54,9 @@ def install_codex(bundle: Path):
         raise RuntimeError('APR plugin is disabled; refusing to change its state automatically')
     if old == bundle and previous and previous.get('version') == version:
         return 'already installed'
-    switching = old is not None and old != bundle
-    if switching and (not (old / '.agents/plugins/marketplace.json').is_file() or
-                      not (old / 'plugin/plugin.json').is_file()):
-        raise RuntimeError('Previous trial source is unavailable; cannot safely switch')
-    if switching:
-        try:
-            old_manifest = json.loads((old / '.agents/plugins/marketplace.json').read_text())
-            old_plugin = json.loads((old / 'plugin/plugin.json').read_text())
-            if old_manifest.get('name') != MARKET or [p.get('name') for p in old_manifest.get('plugins', [])] != ['apr-inline'] or old_plugin.get('name') != 'apr-inline' or (previous and old_plugin.get('version') != previous.get('version')):
-                raise ValueError('trial contents differ from the installed plugin')
-        except (OSError, ValueError, TypeError) as exc:
-            raise RuntimeError('Cannot safely restore trial: ' + str(exc)) from exc
-    removed = False
     added = False
     try:
-        if switching:
-            _cli('marketplace', 'remove', MARKET)
-            removed = True
-        if old is None or switching:
+        if old is None:
             _cli('marketplace', 'add', str(bundle))
             added = True
         result = _cli('add', PLUGIN)
@@ -83,16 +66,9 @@ def install_codex(bundle: Path):
         if len(current) != 1 or not current[0].get('enabled') or current[0].get('version') != version:
             raise RuntimeError('Codex could not confirm the installed APR version is enabled')
     except Exception as exc:
-        if removed or added:
+        if added:
             try:
-                if added:
-                    _cli('marketplace', 'remove', MARKET)
-                if removed:
-                    _cli('marketplace', 'add', str(old))
-                if removed and previous:
-                    restored = _cli('add', PLUGIN)
-                    if restored.get('version') != previous.get('version'):
-                        raise RuntimeError('Previous APR version could not be restored')
+                _cli('marketplace', 'remove', MARKET)
             except Exception as rollback:
                 raise RuntimeError(f'APR install failed: {exc}; rollback failed: {rollback}') from exc
         raise

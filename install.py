@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Install or upgrade the private APR plugin from a trusted public checkout."""
 import argparse
+from contextlib import closing
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,12 +21,11 @@ from installers.install_claude import install_desktop
 
 INSTALLERS = {"codex": install_codex, "claude-code": install_code, "claude-desktop": install_desktop}
 SOURCE = ROOT / "plugins/apr"
-CORE = ("review_schema.py", "review_store.py", "task_schema.py", "task_store.py",
-        "desktop_resources.py", "inspector_schema.py", "codex_context.py")
+CORE = ("review_store.py", "task_schema.py", "task_store.py")
 PLUGIN = ("plugin.json", "mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
           "skills/apr-inline/SKILL.md", "README.md", "server.py", "review.html",
-          "standalone.py", "storage.py", "contracts.py", "settings.py", "native.py",
-          "usage.py", "telemetry.py", "workers.py")
+          "storage.py", "contracts.py", "settings.py", "native.py",
+          "usage.py", "telemetry.py", "workers.py", "export_reviews.py")
 
 
 def copy(source, target):
@@ -52,8 +53,7 @@ def assemble(stage):
     for item in CORE:
         copy(SOURCE / "apr_core" / item, stage / "plugin/apr_core" / item)
     copy(ROOT / "LICENSE", stage / "plugin/LICENSE")
-    # Use the same catalogs as GitHub, retaining the installed bundle's
-    # historical path so existing Desktop configurations keep working.
+    # Resolve both catalogs relative to the installed bundle.
     for file in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
         path = stage / file
         copy(ROOT / file, path)
@@ -110,8 +110,16 @@ def configure(base, args):
         prefs["telemetry"] = args.telemetry
     if args.data_dir:
         location = Path(args.data_dir).expanduser()
-        if not location.is_absolute() or location.is_symlink() or not (location/"reviews.db").is_file():
-            raise ValueError("--data-dir must point to an existing absolute APR directory containing reviews.db")
+        from plugins.apr.apr_core.review_store import DATABASE, check_database, check_schema
+        try:
+            db = check_database(location, DATABASE)
+            if location.resolve().is_relative_to((base / "bundle").resolve()):
+                raise ValueError("Managed plugin directory")
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+                check_schema(conn)
+        except (OSError, ValueError, sqlite3.Error):
+            raise ValueError("--data-dir requires a private, absolute APR history directory "
+                             "outside the installed bundle") from None
         prefs["data_dir"] = str(location)
     return prefs
 
@@ -187,7 +195,7 @@ def install(args):
             print(host, status)
     finally:
         os.close(lock)
-    print("APR local server verified. Reviews and old links remain in place.")
+    print("APR local server verified. Plugin storage is ready.")
     print("Local measurements:", "enabled" if prefs.get("telemetry") else "off")
     print("Start a new session. Fully restart Claude Desktop if updated. Say “Rate this task”.")
 
@@ -197,7 +205,7 @@ def main():
     parser.add_argument("hosts", nargs="+", choices=(*INSTALLERS, "settings"))
     parser.add_argument("--telemetry", action=argparse.BooleanOptionalAction, default=None,
                         help="Opt in or out of local usage measurement on requested reviews")
-    parser.add_argument("--data-dir", help="Select a previously customized public APR database directory")
+    parser.add_argument("--data-dir", help="Select an existing APR plugin database directory")
     args = parser.parse_args()
     if sys.version_info < (3, 11) or sys.platform not in ("darwin", "linux"):
         parser.error("Use Python 3.11+ on macOS or Linux")
