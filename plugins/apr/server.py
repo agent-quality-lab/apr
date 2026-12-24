@@ -5,6 +5,7 @@ import secrets
 import sqlite3
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -16,12 +17,12 @@ from apr_core.task_schema import reject_credentials, is_credential_key
 from telemetry import Measurements, measure
 from workers import annotate
 
-URI = "ui://apr/review-v8.html"
+URI = "ui://apr/review-v9.html"
 NO_UI = ("APR needs the inline plugin UI. Start a fresh chat with APR enabled in a client "
          "that supports interactive cards. Stop here. Do not open an external form or run commands.")
 MIME = "text/html;profile=mcp-app"
 RESOURCE = dict(uri=URI, name="Task review", mimeType=MIME)
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
@@ -80,13 +81,21 @@ def open_backend(mode):
     return backend
 
 
+@dataclass
+class ReviewTicket:
+    task_id: str
+    revision: int
+    expires_at: float
+    receipt: tuple[dict, dict] | None = None
+
+
 class App:
     def __init__(self, mode="standalone"):
         if mode not in ("native", "standalone"):
             raise ValueError("Unknown backend")
         self.mode = mode
         self.backend = None
-        self.tickets = {}
+        self.tickets: dict[str, ReviewTicket] = {}
         self.initialized = False
         self.inline = False
         self.client = ""
@@ -107,18 +116,25 @@ class App:
         ticket = ""
         if not card.get("review"):
             now = time.monotonic()
-            self.tickets = {k:v for k,v in self.tickets.items() if v[2] > now}
+            self.tickets = {k:v for k,v in self.tickets.items() if v.expires_at > now}
             if len(self.tickets) >= 128:
                 self.tickets.pop(next(iter(self.tickets)))
             ticket = secrets.token_urlsafe(32)
-            self.tickets[ticket] = (task_id, card["revision"], now + 3600)
+            self.tickets[ticket] = ReviewTicket(task_id, card["revision"], now + 3600)
         return response("APR review ready.", summary(card), {"card": view, "ticket": ticket})
 
     def submit(self, ticket, submission):
         grant = self.tickets.get(ticket)
-        if not grant or grant[2] <= time.monotonic():
-            return response("Review expired. Reopen this task to check its current state.", error=True)
-        task_id, revision, _ = grant
+        if grant and grant.expires_at > time.monotonic():
+            if grant.receipt is None:
+                return self._save_review(grant, submission)
+            saved_submission, result = grant.receipt
+            if saved_submission == submission:
+                return result
+        return response("Review expired. Reopen this task to check its current state.", error=True)
+
+    def _save_review(self, grant, submission):
+        task_id, revision = grant.task_id, grant.revision
         current = self.backend.get(task_id)
         if (current.get("review") or current["revision"] != revision or
                 submission.get("revision", revision) != revision):
@@ -129,15 +145,16 @@ class App:
                 return response("Choose a reason only when the goal was missed.", error=True)
             if self.mode == "native" and set(submission["ratings"]) != set(SCORES):
                 return response("OmniMarket requires all four ratings.", error=True)
-        self.tickets.pop(ticket)
         if self.mode == "standalone":
             saved = self.backend.submit(task_id, submission, expected_revision=revision)
         else:
             saved = self.backend.submit(task_id, submission)
         if not skip and not saved.get("review"):
             return response("Save unconfirmed. Reopen this task.", error=True)
-        return response("Review skipped." if skip else "Review saved locally.",
-                        {**summary(saved), "action": "skipped" if skip else "saved"})
+        result = response("Review skipped." if skip else "Review saved locally.",
+                          {**summary(saved), "action": "skipped" if skip else "saved"})
+        grant.receipt = (submission, result)
+        return result
 
     def deliver(self, args, meta, turns, notes):
         store = getattr(self.backend, "measurements", None)
@@ -208,7 +225,7 @@ class App:
         except (StoreError, sqlite3.Error, OSError) as exc:
             print("APR:", name, type(exc).__name__, file=sys.stderr, flush=True)
             return response("APR storage unavailable. Check the selected local directory, owner-only "
-                            "permissions, free space and database locks. Reopen before retrying.", error=True)
+                            "permissions, free space and database locks, then retry.", error=True)
         except Exception as exc:
             # Never return arbitrary exception text containing task evidence or storage paths.
             print("APR:", name, type(exc).__name__, file=sys.stderr, flush=True)

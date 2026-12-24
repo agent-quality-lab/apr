@@ -1,5 +1,10 @@
 # APR changelog
 
+## 0.4.2 alpha
+
+- Keep Claude Code task timing, token counts, and tool counts when a skill adds metadata to the conversation.
+- Keep the inline card waiting for slow saves and confirm a successful retry without saving the review twice. A database lock leaves the ticket available to retry.
+
 ## 0.4.1 alpha
 
 - Show time in completed turns next to task duration on the main review card. Keep final answer start time in run details.

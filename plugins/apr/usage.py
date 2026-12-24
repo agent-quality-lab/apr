@@ -135,7 +135,7 @@ def collect(path: Path, source: str, turns: int = 1, *, require_open: bool = Fal
                         if is_result:
                             for part in content:
                                 agents.result(part.get('tool_use_id'), row.get('toolUseResult'), part.get('is_error'))
-                        if not is_result:
+                        if not is_result and not (row.get('isMeta') and current is not None):
                             if current is not None:
                                 completed.clear()
                             current = {'messages': {}, 'models': set(), 'tools': [], 'done': False, 'start': row.get('timestamp')}
