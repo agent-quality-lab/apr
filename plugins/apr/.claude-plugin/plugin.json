@@ -1,7 +1,7 @@
 {
   "name": "apr-inline",
   "displayName": "APR",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Review the completed task in chat with APR.",
   "author": {
     "name": "Agent Performance Review"

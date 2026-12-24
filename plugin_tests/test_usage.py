@@ -68,6 +68,45 @@ class UsageTest(unittest.TestCase):
         self.assertEqual(got['total_tokens'], 10)
         self.assertEqual(got['duration_ms'], 2000)
 
+    def test_claude_meta_row_after_review_prompt_keeps_completed_turn(self):
+        rows = [
+            {'type': 'user', 'timestamp': '2026-01-01T00:00:00Z', 'message': {'content': 'work'}},
+            {'type': 'assistant', 'timestamp': '2026-01-01T00:00:02Z', 'message': {'id': 'a', 'model': 'm', 'stop_reason': 'end_turn', 'usage': {'input_tokens': 1, 'output_tokens': 2, 'cache_read_input_tokens': 3, 'cache_creation_input_tokens': 4}}},
+            {'type': 'user', 'timestamp': '2026-01-01T00:00:05Z', 'message': {'content': 'APR'}},
+            {'type': 'user', 'isMeta': True, 'timestamp': '2026-01-01T00:00:06Z', 'message': {'content': [{'type': 'text', 'text': 'skill body'}]}},
+        ]
+        got = collect(self.write(rows), 'claude-code', require_open=True)
+        self.assertEqual(got['total_tokens'], 10)
+        self.assertEqual(got['duration_ms'], 2000)
+        self.assertEqual(got['completion_ms'], 2000)
+        self.assertEqual(got['models'], ['m'])
+        self.assertEqual(got['user_messages'], 1)
+
+    def test_claude_meta_row_mid_work_preserves_active_turn(self):
+        rows = [
+            {'type': 'user', 'timestamp': '2026-01-01T00:00:00Z', 'message': {'content': 'first'}},
+            {'type': 'assistant', 'timestamp': '2026-01-01T00:00:01Z', 'message': {'id': 'a0', 'model': 'm', 'stop_reason': 'end_turn', 'usage': {'input_tokens': 1, 'output_tokens': 1, 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0}}},
+            {'type': 'user', 'timestamp': '2026-01-01T00:00:02Z', 'message': {'content': 'work'}},
+            {'type': 'assistant', 'timestamp': '2026-01-01T00:00:03Z', 'message': {'id': 'a1', 'model': 'm', 'stop_reason': 'tool_use', 'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Skill', 'input': {'skill': 'demo'}}], 'usage': {'input_tokens': 4, 'output_tokens': 3, 'cache_read_input_tokens': 2, 'cache_creation_input_tokens': 1}}},
+            {'type': 'user', 'timestamp': '2026-01-01T00:00:04Z', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'loaded'}]}},
+            {'type': 'user', 'isMeta': True, 'timestamp': '2026-01-01T00:00:05Z', 'message': {'content': [{'type': 'text', 'text': 'skill instructions'}]}},
+            {'type': 'assistant', 'timestamp': '2026-01-01T00:00:07Z', 'message': {'id': 'a2', 'model': 'm', 'stop_reason': 'end_turn', 'content': [], 'usage': {'input_tokens': 6, 'output_tokens': 7, 'cache_read_input_tokens': 8, 'cache_creation_input_tokens': 9}}},
+            {'type': 'user', 'timestamp': '2026-01-01T00:00:10Z', 'message': {'content': 'review'}},
+        ]
+        path = self.write(rows)
+        got = collect(path, 'claude-code', require_open=True)
+        self.assertEqual(got['input_tokens'], 10)
+        self.assertEqual(got['output_tokens'], 10)
+        self.assertEqual(got['total_tokens'], 40)
+        self.assertEqual(got['tool_calls'], 1)
+        self.assertEqual(got['tools'], ['Skill'])
+        self.assertEqual(got['duration_ms'], 5000)
+        self.assertEqual(got['completion_ms'], 5000)
+        task = collect(path, 'claude-code', 2, require_open=True)
+        self.assertEqual(task['input_tokens'], 11)
+        self.assertEqual(task['duration_ms'], 6000)
+        self.assertEqual(task['completion_ms'], 7000)
+
     def test_task_span_includes_only_gaps_between_selected_turns(self):
         def ts(n):
             return '2026-01-01T00:00:%02dZ' % n

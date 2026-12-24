@@ -42,6 +42,7 @@ button:hover{background:var(--tone)}button:disabled{opacity:.55;cursor:wait}
 #clear{font-size:13px;color:var(--blue);padding:0}
 footer{border-top:1px solid var(--line);padding-top:14px;padding-bottom:14px}
 .primary{background:#215ed7;color:white;padding:0 20px}.primary:hover{background:#164bb7}
+#saveStatus:not(:empty){padding:0 20px 14px}
 #error{color:var(--error);font-size:14px;padding:0 20px 14px}#done{background:var(--tone);border-radius:12px;margin:0 16px 16px}
 #done p{margin-top:6px}#done h2{display:flex;gap:8px;align-items:center}
 #detailsPage{padding-top:12px}#back{color:var(--blue);padding:0 10px 0 0;font-weight:650}#detailsTitle{margin:12px 0 2px}#detailsContext{margin-bottom:22px}#more h2{margin:22px 0 8px}#more ul{margin:10px 0 0;padding-left:21px}#more li{padding:3px 0}#more .note{color:var(--muted);font-size:13px;margin:6px 0}#more .detail-group{background:var(--tone);border-radius:12px;padding:4px 14px;margin:10px 0}#more .detail-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,2fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}#more .detail-row:last-child{border:0}#more .detail-label{color:var(--muted)}#more .detail-value{text-align:right;font-variant-numeric:tabular-nums}#more .detail-caption{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em;margin:14px 0 3px}
@@ -89,6 +90,7 @@ footer{border-top:1px solid var(--line);padding-top:14px;padding-bottom:14px}
 </form>
 <div id="error" hidden role="alert"></div>
 <footer id="actions"><button id="skip">Skip for now</button><button type="button" id="save" class="primary">Save review</button></footer>
+<p id="saveStatus" class="muted" role="status"></p>
 <section id="done" role="status" hidden><h2 tabindex="-1" id="headline"></h2><p id="receipt"></p></section>
 </div>
 <section id="detailsPage" hidden aria-labelledby="detailsTitle"><button id="back" type="button">← Back to review</button><h1 id="detailsTitle" tabindex="-1">Run details</h1><p id="detailsContext" class="meta"></p><div id="more"></div></section>
@@ -102,10 +104,12 @@ const metrics={run_overall:'Overall rating',quality:'Quality',speed:'Speed',reso
 let card,ticket,busy=false,origin='*',nextId=0;
 const pending=new Map();
 function post(body){parent.postMessage({jsonrpc:'2.0',...body},origin)}
-function rpc(method,params){
+function rpc(method,params,timeout=20000){
   return new Promise((resolve,reject)=>{
     const id=++nextId;
-    const timer=setTimeout(()=>{pending.delete(id);reject(new Error('No response. Reopen the task to check its status.'))},20000);
+    const timer=timeout===null?null:setTimeout(()=>{
+      pending.delete(id);reject(new Error('No response. Reopen the task to check its status.'));
+    },timeout);
     pending.set(id,{resolve,reject,timer});
     post({id,method,params});
   });
@@ -339,15 +343,24 @@ async function submit(submission){
   if(busy||!ticket)return;
   busy=true;el('controls').disabled=el('skip').disabled=el('save').disabled=true;
   el('error').hidden=true;
+  const statusMessage=el('saveStatus');
+  statusMessage.textContent='Saving…';
+  // Show slow-save feedback while keeping the request open for the host's reply.
+  const waitTimer=setTimeout(()=>{
+    statusMessage.textContent='Still waiting for APR to confirm. You can reopen this task to check its status.';
+  },120000);
   try{
     const args={ticket,submission};
-    const reply=legacy?await window.openai.callTool('submit_review',args):await rpc('tools/call',{name:'submit_review',arguments:args});
+    const reply=legacy?await window.openai.callTool('submit_review',args):await rpc('tools/call',{name:'submit_review',arguments:args},null);
     const status=reply?.structuredContent;
     if(reply?.isError||status?.task_id!==card.task_id||status?.action!==(submission.skip?'skipped':'saved'))
       throw new Error(reply?.isError?reply.content?.[0]?.text:'Save unconfirmed. Reopen this task to check its status.');
     ticket=null;finish(submission.skip?null:submission);
   }catch(e){problem(e.message||'Could not confirm the save. Reopen this review.')}
-  finally{busy=false;el('controls').disabled=el('skip').disabled=el('save').disabled=false}
+  finally{
+    clearTimeout(waitTimer);statusMessage.textContent='';
+    busy=false;el('controls').disabled=el('skip').disabled=el('save').disabled=false;
+  }
 }
 let legacy=false;
 window.addEventListener('message',e=>{
@@ -369,7 +382,7 @@ function legacyData(){
   }
 }
 window.addEventListener('openai:set_globals',legacyData);
-if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.4.1'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
+if(parent!==window)rpc('ui/initialize',{appInfo:{name:'APR',version:'0.4.2'},appCapabilities:{},protocolVersion:'2026-01-26'}).then(h=>{
   context(h?.hostContext);
   post({method:'ui/notifications/initialized',params:{}});
   new ResizeObserver(resize).observe(document.querySelector('main'));resize();

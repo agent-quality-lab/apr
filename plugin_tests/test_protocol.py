@@ -2,11 +2,13 @@
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 SERVER = (Path(__file__).resolve().parent / ".." / "plugins/apr" / "server.py").resolve()
@@ -161,6 +163,40 @@ class ProtocolTest(unittest.TestCase):
         self.ok("submit_review", {"ticket": ticket, "submission": submission})
         saved, _ = self.show(task_id)
         self.assertEqual(saved["review"]["ratings"], submission["ratings"])
+
+    def test_identical_review_retry_returns_original_receipt(self):
+        task_id = self.finished_task()
+        card, ticket = self.show(task_id)
+        args = {"ticket": ticket, "submission": self.verdict(card["revision"])}
+        first = self.ok("submit_review", args)
+        saved, _ = self.show(task_id)
+        self.assertEqual(self.ok("submit_review", args), first)
+        reopened, _ = self.show(task_id)
+        self.assertEqual(reopened["review"], saved["review"])
+
+    def test_identical_skip_retry_returns_original_receipt(self):
+        task_id = self.finished_task()
+        card, ticket = self.show(task_id)
+        args = {"ticket": ticket, "submission": {"skip": True}}
+        first = self.ok("submit_review", args)
+        self.assertEqual(first["structuredContent"]["revision"], card["revision"] + 1)
+        self.assertEqual(self.ok("submit_review", args), first)
+        reopened, _ = self.show(task_id)
+        self.assertEqual(reopened["revision"], card["revision"] + 1)
+
+    def test_review_ticket_can_retry_after_database_lock(self):
+        task_id = self.finished_task()
+        card, ticket = self.show(task_id)
+        args = {"ticket": ticket, "submission": self.verdict(card["revision"])}
+        database = Path(self.tmp.name, "standalone", "apr-plugin.sqlite")
+        with closing(sqlite3.connect(database)) as competing_writer:
+            competing_writer.execute("BEGIN IMMEDIATE")
+            failed = self.err("submit_review", args)
+            self.assertIn("APR storage unavailable", failed["content"][0]["text"])
+            competing_writer.rollback()
+        self.assertEqual(self.ok("submit_review", args)["structuredContent"]["action"], "saved")
+        reopened, _ = self.show(task_id)
+        self.assertEqual(reopened["review"]["ratings"], args["submission"]["ratings"])
 
     def test_review_survives_restart_without_duplicate_or_overwrite(self):
         task_id = self.finished_task()
